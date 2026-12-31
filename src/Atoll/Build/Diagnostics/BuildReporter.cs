@@ -126,10 +126,9 @@ public sealed class BuildReporter
         {
             if (!page.IsSuccess)
             {
-                Report(BuildDiagnostic.Create(
-                    AtollDiagnostics.PageRenderFailed,
-                    $"Failed to render: {page.Error?.Message ?? "Unknown error"}",
-                    page.Route.UrlPath));
+                Report(page.Error is { } error
+                    ? AtollDiagnostics.FromException(error, AtollDiagnostics.PageRenderFailed, page.Route.UrlPath)
+                    : BuildDiagnostic.Create(AtollDiagnostics.PageRenderFailed, "Failed to render: Unknown error", page.Route.UrlPath));
             }
             else if (page.Html.Length == 0 && !page.IsSkipped)
             {

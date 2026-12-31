@@ -23,6 +23,13 @@ coding agents can match on them, and each diagnostic links back to its entry on 
 
 Compiler errors from your project (e.g. `CS0103`) are passed through with their original code, file and line.
 
+Runtime exceptions thrown by Atoll (for example in `atoll dev` or an ASP.NET Core app) start with the same code and end
+with the fix and a link to this page:
+
+```text
+ATOLL4003: Required parameter 'Title' was not provided for component 'Card'. Fix: Pass the parameter ... See https://damianh.github.io/atoll/error-codes/#atoll4003
+```
+
 ## Analyzers
 
 The analyzers ship inside the `Atoll` package. You don't need to install anything else. They report warnings, so
@@ -140,6 +147,14 @@ diagnostic with their file and line. Exit code `3`.
 **Route inferred from the type name.** An informational message: a page without `[PageRoute]` was given a URL derived
 from its type name. See [ATOLL0001](#atoll0001).
 
+### ATOLL2005
+
+**Static path is missing a route parameter.** A `StaticPath` returned by `GetStaticPathsAsync()` has no value for one
+of the route's `[param]` segments.
+
+**Fix:** include a value for every parameter, e.g. `new StaticPath(new Dictionary<string, string> { ["slug"] = entry.Slug })`
+for `/blog/[slug]`. Names match case-insensitively.
+
 ## Content
 
 ### ATOLL3001
@@ -164,6 +179,20 @@ constructor.
 entries.
 
 **Fix:** create `Content/<collection>/` or point the collection elsewhere with `.FromDirectory("...")`.
+
+### ATOLL3004
+
+**Unknown content collection.** `Query.GetCollection`/`GetEntry` was called with a name that isn't registered. The
+message lists the registered collections.
+
+**Fix:** fix the name, or register the collection in your `IContentConfiguration`.
+
+### ATOLL3005
+
+**Collection queried with the wrong schema type.** The `TSchema` passed to `GetCollection<TSchema>` differs from the
+one used in `ContentCollection.Define<TSchema>`.
+
+**Fix:** use the same schema type in both places.
 
 ## Rendering
 
@@ -191,6 +220,20 @@ case-insensitive), or remove `Required = true`.
 ### ATOLL4004
 
 **Layout type is not a component.** The `[Layout]` type cannot be rendered. See [ATOLL0005](#atoll0005).
+
+### ATOLL4005
+
+**Circular layout reference.** A layout (directly or indirectly) uses itself as its own layout.
+
+**Fix:** remove the `[Layout]` attribute that points back into the chain. The outermost layout has no `[Layout]`.
+
+### ATOLL4006
+
+**Parameter value has the wrong type.** A prop value can't be assigned to the `[Parameter]` property: `null` for a
+non-nullable value type, or a value that can't be converted.
+
+**Fix:** pass a value of the parameter's type or make the parameter nullable. Strings are converted to numbers,
+booleans and enums automatically.
 
 ## Links
 

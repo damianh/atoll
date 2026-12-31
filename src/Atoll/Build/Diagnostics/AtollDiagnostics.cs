@@ -14,6 +14,15 @@ public sealed record DiagnosticDescriptor(string Code, string Title, DiagnosticS
     /// Gets the documentation URL for this diagnostic.
     /// </summary>
     public string HelpUrl => AtollDiagnostics.GetHelpUrl(Code);
+
+    /// <summary>
+    /// Formats an exception message that carries this diagnostic's code, fix hint and documentation link, e.g.
+    /// <c>ATOLL4003: Required parameter 'Title' was not provided ... Fix: ... See https://...</c>.
+    /// <see cref="AtollDiagnostics.FromException"/> recovers the code from such messages.
+    /// </summary>
+    /// <param name="message">The specific problem description.</param>
+    /// <returns>The formatted message.</returns>
+    public string Format(string message) => $"{Code}: {message} Fix: {Hint} See {HelpUrl}";
 }
 
 /// <summary>
@@ -113,6 +122,31 @@ public static class AtollDiagnostics
         "ATOLL4004", "Layout type is not an Atoll component", DiagnosticSeverity.Error,
         "The type passed to [Layout(typeof(...))] must derive from AtollComponent (or implement IAtollComponent) and call RenderSlotAsync().");
 
+    /// <summary>A static path does not supply a value for a route parameter.</summary>
+    public static readonly DiagnosticDescriptor StaticPathMissingParameter = new(
+        "ATOLL2005", "Static path is missing a route parameter", DiagnosticSeverity.Error,
+        "Return a StaticPath whose Parameters contain a value for every [param] segment of the route pattern (names match case-insensitively).");
+
+    /// <summary>A collection name is not registered.</summary>
+    public static readonly DiagnosticDescriptor UnknownCollection = new(
+        "ATOLL3004", "Unknown content collection", DiagnosticSeverity.Error,
+        "Register the collection in your IContentConfiguration with .AddCollection(ContentCollection.Define<TSchema>(\"name\")), or fix the collection name.");
+
+    /// <summary>A collection was queried with a different schema type than it was defined with.</summary>
+    public static readonly DiagnosticDescriptor CollectionSchemaMismatch = new(
+        "ATOLL3005", "Collection queried with the wrong schema type", DiagnosticSeverity.Error,
+        "Use the same TSchema in Query.GetCollection<TSchema>/GetEntry<TSchema> as in ContentCollection.Define<TSchema>.");
+
+    /// <summary>A layout chain references itself.</summary>
+    public static readonly DiagnosticDescriptor CircularLayout = new(
+        "ATOLL4005", "Circular layout reference", DiagnosticSeverity.Error,
+        "Remove the [Layout] attribute that points back into the chain; the outermost layout must not have a [Layout].");
+
+    /// <summary>A parameter value cannot be assigned to the parameter type.</summary>
+    public static readonly DiagnosticDescriptor InvalidParameterValue = new(
+        "ATOLL4006", "Component parameter value has the wrong type", DiagnosticSeverity.Error,
+        "Pass a value of the parameter's type, make the parameter nullable, or change the parameter type (strings are converted to numbers, booleans and enums).");
+
     /// <summary>A link points at a page that does not exist.</summary>
     public static readonly DiagnosticDescriptor BrokenLink = new(
         "ATOLL5001", "Broken internal link", DiagnosticSeverity.Error,
@@ -129,11 +163,42 @@ public static class AtollDiagnostics
     public static IReadOnlyList<DiagnosticDescriptor> All { get; } =
     [
         ConfigInvalidJson, ConfigSchemaViolation, ProjectNotFound, ProjectBuildFailed, AssemblyNotFound, AssemblyLoadFailed,
-        DuplicateRoute, DynamicRouteWithoutStaticPaths, NoRoutes, PageWithoutRoute,
-        ContentValidationFailed, ContentLoadFailed, ContentDirectoryMissing,
-        PageRenderFailed, PageRenderedEmpty, MissingRequiredParameter, InvalidLayoutType,
+        DuplicateRoute, DynamicRouteWithoutStaticPaths, NoRoutes, PageWithoutRoute, StaticPathMissingParameter,
+        ContentValidationFailed, ContentLoadFailed, ContentDirectoryMissing, UnknownCollection, CollectionSchemaMismatch,
+        PageRenderFailed, PageRenderedEmpty, MissingRequiredParameter, InvalidLayoutType, CircularLayout, InvalidParameterValue,
         BrokenLink, IntegrationUnavailable,
     ];
+
+    /// <summary>
+    /// Creates a diagnostic from an exception. When the exception (or an inner exception) message was produced by
+    /// <see cref="DiagnosticDescriptor.Format"/>, its code, hint and help URL are used; otherwise
+    /// <paramref name="fallback"/> is used.
+    /// </summary>
+    /// <param name="exception">The exception.</param>
+    /// <param name="fallback">The descriptor to use when the exception carries no code.</param>
+    /// <param name="source">The route or other source, if any.</param>
+    /// <returns>The diagnostic.</returns>
+    public static BuildDiagnostic FromException(Exception exception, DiagnosticDescriptor fallback, string? source = null)
+    {
+        ArgumentNullException.ThrowIfNull(exception);
+        ArgumentNullException.ThrowIfNull(fallback);
+
+        for (var current = exception; current is not null; current = current.InnerException)
+        {
+            var message = current.Message;
+            var colon = message.IndexOf(": ", StringComparison.Ordinal);
+            if (message.StartsWith("ATOLL", StringComparison.Ordinal) && colon == 9
+                && All.FirstOrDefault(d => d.Code == message[..colon]) is { } descriptor)
+            {
+                var text = message[(colon + 2)..];
+                var fix = text.IndexOf(" Fix: ", StringComparison.Ordinal);
+                return BuildDiagnostic.Create(descriptor, fix >= 0 ? text[..fix] : text, source);
+            }
+        }
+
+        var innermost = exception is System.Reflection.TargetInvocationException { InnerException: { } inner } ? inner : exception;
+        return BuildDiagnostic.Create(fallback, innermost.Message, source);
+    }
 
     /// <summary>
     /// Gets the documentation URL for a diagnostic code.

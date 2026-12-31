@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Reflection;
 using System.Text.Unicode;
+using Atoll.Build.Diagnostics;
 using Atoll.Islands;
 using Atoll.Rendering;
 using Atoll.Slots;
@@ -526,8 +527,8 @@ public sealed class ComponentRenderer
             {
                 if (paramAttr.Required)
                 {
-                    throw new InvalidOperationException(
-                        $"Required parameter '{property.Name}' was not provided for component '{componentType.Name}'.");
+                    throw new InvalidOperationException(AtollDiagnostics.MissingRequiredParameter.Format(
+                        $"Required parameter '{property.Name}' was not provided for component '{componentType.Name}'."));
                 }
 
                 continue;
@@ -537,9 +538,9 @@ public sealed class ComponentRenderer
             {
                 if (property.PropertyType.IsValueType && Nullable.GetUnderlyingType(property.PropertyType) is null)
                 {
-                    throw new InvalidOperationException(
+                    throw new InvalidOperationException(AtollDiagnostics.InvalidParameterValue.Format(
                         $"Cannot assign null to non-nullable value type parameter '{property.Name}' " +
-                        $"(type '{property.PropertyType.Name}') on component '{componentType.Name}'.");
+                        $"(type '{property.PropertyType.Name}') on component '{componentType.Name}'."));
                 }
 
                 property.SetValue(component, null);
@@ -563,8 +564,9 @@ public sealed class ComponentRenderer
                                                     or OverflowException or ArgumentException)
                     {
                         throw new InvalidOperationException(
-                            $"Cannot convert prop '{property.Name}' value of type '{propValue.GetType().Name}' " +
-                            $"to parameter type '{property.PropertyType.Name}' on component '{componentType.Name}'.",
+                            AtollDiagnostics.InvalidParameterValue.Format(
+                                $"Cannot convert prop '{property.Name}' value of type '{propValue.GetType().Name}' " +
+                                $"to parameter type '{property.PropertyType.Name}' on component '{componentType.Name}'."),
                             ex);
                     }
                 }

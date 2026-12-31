@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.Loader;
 using Atoll.Build.Content.Collections;
-using Atoll.Build.Content.Frontmatter;
 using Atoll.Build.Diagnostics;
 using Atoll.Build.Pipeline;
 using Atoll.Build.Ssg;
@@ -118,12 +117,7 @@ public sealed class BuildCommandHandler
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            var inner = ex is TargetInvocationException { InnerException: { } e } ? e : ex;
-            reporter.Report(BuildDiagnostic.Create(
-                inner is FrontmatterValidationException or FrontmatterBindingException
-                    ? AtollDiagnostics.ContentValidationFailed
-                    : AtollDiagnostics.PageRenderFailed,
-                inner.Message));
+            reporter.Report(AtollDiagnostics.FromException(ex, AtollDiagnostics.PageRenderFailed));
             bar.Complete();
             return Finish(output, reporter, ExitCodes.DiagnosticErrors, startTime, projectRoot, outputDir, null);
         }

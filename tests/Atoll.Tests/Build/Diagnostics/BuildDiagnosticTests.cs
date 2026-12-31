@@ -75,4 +75,29 @@ public sealed class BuildDiagnosticTests
     public void DiagnosticCodesShouldBeUnique()
     {
         AtollDiagnostics.All.Select(d => d.Code).ShouldBeUnique();
+    }
+
+    [Fact]
+    public void FromExceptionShouldRecoverCodeFromFormattedInnerExceptionMessage()
+    {
+        var thrown = new InvalidOperationException(
+            AtollDiagnostics.MissingRequiredParameter.Format("Required parameter 'Title' was not provided for component 'Card'."));
+        var wrapped = new System.Reflection.TargetInvocationException(thrown);
+
+        var diagnostic = AtollDiagnostics.FromException(wrapped, AtollDiagnostics.PageRenderFailed, "/");
+
+        diagnostic.ShouldSatisfyAllConditions(
+            () => diagnostic.Code.ShouldBe("ATOLL4003"),
+            () => diagnostic.Message.ShouldBe("Required parameter 'Title' was not provided for component 'Card'."),
+            () => diagnostic.Hint.ShouldBe(AtollDiagnostics.MissingRequiredParameter.Hint),
+            () => diagnostic.Source.ShouldBe("/"));
+    }
+
+    [Fact]
+    public void FromExceptionShouldUseFallbackForUncodedExceptions()
+    {
+        var diagnostic = AtollDiagnostics.FromException(new InvalidOperationException("Boom"), AtollDiagnostics.PageRenderFailed);
+
+        diagnostic.Code.ShouldBe("ATOLL4001");
+        diagnostic.Message.ShouldBe("Boom");
     }}

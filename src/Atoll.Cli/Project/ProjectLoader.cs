@@ -159,10 +159,7 @@ public static partial class ProjectLoader
         }
         catch (Exception ex)
         {
-            var message = ex is TargetInvocationException { InnerException: { } inner } ? inner.Message : ex.Message;
-            diagnostics.Report(BuildDiagnostic.Create(
-                AtollDiagnostics.ContentLoadFailed,
-                $"Content configuration failed: {message}"));
+            diagnostics.Report(AtollDiagnostics.FromException(ex, AtollDiagnostics.ContentLoadFailed));
         }
 
         var serviceProps = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);

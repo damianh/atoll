@@ -1,5 +1,6 @@
 using System.Reflection;
 using Atoll.Build.Content.Collections;
+using Atoll.Build.Diagnostics;
 using Atoll.Components;
 using Atoll.Routing;
 
@@ -180,10 +181,9 @@ public sealed class RouteEnumerator
     {
         if (!typeof(IStaticPathsProvider).IsAssignableFrom(route.ComponentType))
         {
-            throw new InvalidOperationException(
+            throw new InvalidOperationException(AtollDiagnostics.DynamicRouteWithoutStaticPaths.Format(
                 $"Dynamic route '{route.Pattern}' requires component type '{route.ComponentType.FullName}' " +
-                $"to implement {nameof(IStaticPathsProvider)} for static site generation. " +
-                $"Implement GetStaticPathsAsync() to declare all possible paths.");
+                $"to implement {nameof(IStaticPathsProvider)} for static site generation."));
         }
 
         var instance = (IStaticPathsProvider)Activator.CreateInstance(route.ComponentType)!;
@@ -293,9 +293,9 @@ public sealed class RouteEnumerator
                 var paramName = segment[1..^1];
                 if (!parameters.TryGetValue(paramName, out var paramValue))
                 {
-                    throw new InvalidOperationException(
+                    throw new InvalidOperationException(AtollDiagnostics.StaticPathMissingParameter.Format(
                         $"Missing parameter '{paramName}' for route pattern '{pattern}'. " +
-                        $"Available parameters: {string.Join(", ", parameters.Keys)}.");
+                        $"Available parameters: {string.Join(", ", parameters.Keys)}."));
                 }
                 resolved.Add(paramValue);
             }

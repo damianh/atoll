@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using Atoll.Build.Content.Markdown;
+using Atoll.Build.Diagnostics;
 
 namespace Atoll.Build.Content.Collections;
 
@@ -138,9 +139,9 @@ public sealed class CollectionConfig
         ArgumentNullException.ThrowIfNull(collectionName);
         if (!_collections.TryGetValue(collectionName, out var collection))
         {
-            throw new KeyNotFoundException(
+            throw new KeyNotFoundException(AtollDiagnostics.UnknownCollection.Format(
                 $"No content collection named '{collectionName}' is registered. " +
-                $"Registered collections: {string.Join(", ", _collections.Keys)}");
+                $"Registered collections: {string.Join(", ", _collections.Keys)}."));
         }
 
         return collection;

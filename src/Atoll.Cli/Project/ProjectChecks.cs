@@ -199,8 +199,7 @@ public static class ProjectChecks
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            var message = ex.InnerException is { } inner && ex is TargetInvocationException ? inner.Message : ex.Message;
-            return [message];
+            return [AtollDiagnostics.FromException(ex, AtollDiagnostics.ContentValidationFailed).Message];
         }
     }
 

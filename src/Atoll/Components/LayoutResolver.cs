@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Reflection;
+using Atoll.Build.Diagnostics;
 using Atoll.Rendering;
 using Atoll.Slots;
 using RazorSlices;
@@ -80,9 +81,9 @@ public static class LayoutResolver
 
             if (!visited.Add(layoutType))
             {
-                throw new InvalidOperationException(
+                throw new InvalidOperationException(AtollDiagnostics.CircularLayout.Format(
                     $"Circular layout reference detected: '{layoutType.FullName}' appears more than once " +
-                    $"in the layout chain starting from '{componentType.FullName}'.");
+                    $"in the layout chain starting from '{componentType.FullName}'."));
             }
 
             chain.Add(layoutType);
@@ -247,8 +248,8 @@ public static class LayoutResolver
             return new SliceComponentAdapter((RazorSlice)instance);
         }
 
-        throw new InvalidOperationException(
+        throw new InvalidOperationException(AtollDiagnostics.InvalidLayoutType.Format(
             $"Layout type '{layoutType.FullName}' must implement '{nameof(IAtollComponent)}' " +
-            $"or derive from '{nameof(RazorSlice)}'.");
+            $"or derive from '{nameof(RazorSlice)}'."));
     }
 }
