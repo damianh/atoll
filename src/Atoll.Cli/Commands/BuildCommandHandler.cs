@@ -236,7 +236,7 @@ public sealed class BuildCommandHandler
         if (serviceProps.TryGetValue("Query", out var queryObj) && queryObj is CollectionQuery collectionQuery)
         {
             await GenerateSearchIndexAsync(assembly, collectionQuery, outputDir, cancellationToken);
-            await ValidateLinksAsync(assembly, collectionQuery, reporter);
+            ValidateLinks(assembly, collectionQuery, reporter);
             await GenerateRedirectsAsync(assembly, collectionQuery, outputDir, cancellationToken);
             await GenerateOgImagesAsync(assembly, collectionQuery, outputDir, projectRoot, cancellationToken);
             await GenerateLlmsTxtAsync(assembly, collectionQuery, outputDir, basePathForAssets, cancellationToken);
@@ -290,7 +290,7 @@ public sealed class BuildCommandHandler
         var exitCode = reporter.HasErrors ? ExitCodes.DiagnosticErrors : ExitCodes.Success;
         Console.WriteLine(exitCode == ExitCodes.Success
             ? $"  Done!   {outputDir}"
-            : $"  Build completed with {reporter.ErrorCount} error(s). Output: {outputDir}");
+            : $"  Build failed: {DescribeFailures(reporter)}.");
 
         var pages = ssgResult.PageResults
             .Select(p => new PageReport(
@@ -320,11 +320,39 @@ public sealed class BuildCommandHandler
     {
         if (!output.Json)
         {
-            Console.WriteLine("  Build failed:");
+            Console.WriteLine(exitCode == ExitCodes.CompilationFailed
+                ? "  Build failed: Project build failed."
+                : "  Build failed: The project could not be loaded.");
         }
 
         output.Complete(CreateReport(reporter, exitCode, startTime, projectRoot, outputDir, pages), reporter.Diagnostics);
         return exitCode;
+    }
+
+    private static string DescribeFailures(BuildReporter reporter)
+    {
+        var errors = reporter.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).ToList();
+        var renderFailures = errors.Count(d => d.Code == AtollDiagnostics.PageRenderFailed.Code);
+        var brokenLinks = errors.Count(d => d.Code == AtollDiagnostics.BrokenLink.Code);
+        var other = errors.Count - renderFailures - brokenLinks;
+
+        var parts = new List<string>(3);
+        if (renderFailures > 0)
+        {
+            parts.Add($"{renderFailures} page(s) failed to render");
+        }
+
+        if (brokenLinks > 0)
+        {
+            parts.Add($"{brokenLinks} broken link(s)");
+        }
+
+        if (other > 0)
+        {
+            parts.Add($"{other} other error(s)");
+        }
+
+        return string.Join(", ", parts);
     }
 
     private static CliReport CreateReport(
@@ -458,7 +486,7 @@ public sealed class BuildCommandHandler
     /// <c>Atoll.Lagoon.Validation.ILinkValidationConfiguration</c>.
     /// Uses reflection to avoid a hard dependency on <c>Atoll.Lagoon</c>.
     /// </summary>
-    private static async Task ValidateLinksAsync(
+    private static void ValidateLinks(
         Assembly assembly,
         CollectionQuery collectionQuery,
         BuildReporter reporter)
@@ -466,8 +494,8 @@ public sealed class BuildCommandHandler
         const string interfaceName = "Atoll.Lagoon.Validation.ILinkValidationConfiguration";
         const string validatorTypeName = "Atoll.Lagoon.Validation.LagoonLinkValidator";
 
-        // Find an ILinkValidationConfiguration implementation in the user's assembly
         Type? configType = null;
+        Type? configInterface = null;
         foreach (var type in assembly.GetTypes())
         {
             if (type.IsAbstract || type.IsInterface)
@@ -479,108 +507,41 @@ public sealed class BuildCommandHandler
             if (iface is not null)
             {
                 configType = type;
+                configInterface = iface;
                 break;
             }
         }
 
-        if (configType is null)
+        if (configType is null || configInterface is null)
         {
             return;
         }
 
-        // Resolve LagoonLinkValidator from the assembly's dependencies
-        Type? validatorType = null;
-        foreach (var referencedAssembly in AppDomain.CurrentDomain.GetAssemblies())
-        {
-            validatorType = referencedAssembly.GetType(validatorTypeName);
-            if (validatorType is not null)
-            {
-                break;
-            }
-        }
-
-        // Also try to find it via the assembly directory
-        if (validatorType is null)
-        {
-            var assemblyDir = Path.GetDirectoryName(assembly.Location);
-            if (assemblyDir is not null)
-            {
-                var lagoonDll = Path.Combine(assemblyDir, "Atoll.Lagoon.dll");
-                if (File.Exists(lagoonDll))
-                {
-                    try
-                    {
-                        var lagoonAssembly = Assembly.LoadFrom(lagoonDll);
-                        validatorType = lagoonAssembly.GetType(validatorTypeName);
-                    }
-                    catch
-                    {
-                        // Ignore load failures
-                    }
-                }
-            }
-        }
-
-        if (validatorType is null)
+        // Resolve the validator from the interface's own assembly so both live in the same load context.
+        var validatorType = configInterface.Assembly.GetType(validatorTypeName);
+        var getPages = configInterface.GetMethod("GetPages");
+        var optionsProperty = configInterface.GetProperty("Options");
+        var validateMethod = validatorType is not null && getPages is not null && optionsProperty is not null
+            ? validatorType.GetMethod("Validate", [getPages.ReturnType, optionsProperty.PropertyType])
+            : null;
+        if (validatorType is null || getPages is null || optionsProperty is null || validateMethod is null)
         {
             reporter.Report(BuildDiagnostic.Create(
                 AtollDiagnostics.IntegrationUnavailable,
-                $"{configType.FullName} implements ILinkValidationConfiguration but Atoll.Lagoon could not be loaded; links were not validated."));
+                $"{configType.FullName} implements ILinkValidationConfiguration but the Atoll.Lagoon link validation API could not be found; links were not validated."));
             return;
         }
 
-        // Create config and validator instances
-        var configInstance = Activator.CreateInstance(configType)!;
-        var validator = Activator.CreateInstance(validatorType)!;
-
-        // Find Validate(CollectionQuery, ILinkValidationConfiguration) overload
-        MethodInfo? validateMethod = null;
-        foreach (var method in validatorType.GetMethods())
-        {
-            if (method.Name != "Validate")
-            {
-                continue;
-            }
-
-            var parameters = method.GetParameters();
-            if (parameters.Length == 2
-                && parameters[0].ParameterType == typeof(CollectionQuery))
-            {
-                validateMethod = method;
-                break;
-            }
-        }
-
-        if (validateMethod is null)
-        {
-            Console.WriteLine("  Warning: Could not find Validate method on LagoonLinkValidator.");
-            return;
-        }
-
-        // Validate is synchronous — no Task wrapping needed
-        var result = validateMethod.Invoke(validator, [collectionQuery, configInstance]);
-        await Task.CompletedTask;
-
-        if (result is null)
-        {
-            return;
-        }
-
-        // Read result properties via dynamic
-        dynamic validationResult = result;
-        int pagesScanned;
-        int linksChecked;
-        int errorCount;
-        try
-        {
-            pagesScanned = (int)validationResult.PagesScanned;
-            linksChecked = (int)validationResult.LinksChecked;
-            errorCount = (int)validationResult.Errors.Count;
-        }
-        catch
-        {
-            return;
-        }
+        var configInstance = Activator.CreateInstance(configType);
+        var pages = getPages.Invoke(configInstance, [collectionQuery]);
+        var options = optionsProperty.GetValue(configInstance)
+            ?? throw new InvalidOperationException("Link validation configuration returned no options.");
+        var validator = Activator.CreateInstance(validatorType);
+        dynamic validationResult = validateMethod.Invoke(validator, [pages, options])
+            ?? throw new InvalidOperationException("Lagoon link validation returned no result.");
+        int pagesScanned = validationResult.PagesScanned;
+        int linksChecked = validationResult.LinksChecked;
+        int errorCount = validationResult.Errors.Count;
 
         if (errorCount == 0)
         {
@@ -589,21 +550,22 @@ public sealed class BuildCommandHandler
         }
 
         Console.WriteLine($"  Links:   {errorCount} broken link(s) found across {pagesScanned} page(s)");
-        try
+        bool treatAsErrors = ((dynamic)options).TreatAsErrors;
+        var severity = treatAsErrors ? DiagnosticSeverity.Error : DiagnosticSeverity.Warning;
+        var descriptor = AtollDiagnostics.BrokenLink;
+        foreach (var error in validationResult.Errors)
         {
-            foreach (var error in validationResult.Errors)
+            reporter.Report(new BuildDiagnostic(severity, (string)error.Message, (string)error.SourcePage)
             {
-                reporter.Report(BuildDiagnostic.Create(
-                    AtollDiagnostics.BrokenLink,
-                    (string)error.Message,
-                    (string)error.SourcePage));
-            }
+                Code = descriptor.Code,
+                Hint = descriptor.Hint,
+                HelpUrl = descriptor.HelpUrl,
+            });
         }
-        catch
+
+        if (!treatAsErrors)
         {
-            reporter.Report(BuildDiagnostic.Create(
-                AtollDiagnostics.BrokenLink,
-                $"{errorCount} broken link(s) detected."));
+            Console.WriteLine($"  Warning: Link validation found {errorCount} broken link(s).");
         }
     }
 

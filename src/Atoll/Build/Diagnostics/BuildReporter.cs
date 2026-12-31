@@ -126,9 +126,7 @@ public sealed class BuildReporter
         {
             if (!page.IsSuccess)
             {
-                Report(page.Error is { } error
-                    ? AtollDiagnostics.FromException(error, AtollDiagnostics.PageRenderFailed, page.Route.UrlPath)
-                    : BuildDiagnostic.Create(AtollDiagnostics.PageRenderFailed, "Failed to render: Unknown error", page.Route.UrlPath));
+                Report(DescribeRenderFailure(page));
             }
             else if (page.Html.Length == 0 && !page.IsSkipped)
             {
@@ -138,6 +136,19 @@ public sealed class BuildReporter
                     page.Route.UrlPath));
             }
         }
+    }
+
+    private static BuildDiagnostic DescribeRenderFailure(SsgPageResult page)
+    {
+        if (page.Error is null)
+        {
+            return BuildDiagnostic.Create(AtollDiagnostics.PageRenderFailed, "Failed to render: Unknown error", page.Route.UrlPath);
+        }
+
+        var diagnostic = AtollDiagnostics.FromException(page.Error, AtollDiagnostics.PageRenderFailed, page.Route.UrlPath);
+        return diagnostic.Code == AtollDiagnostics.PageRenderFailed.Code
+            ? BuildDiagnostic.Create(AtollDiagnostics.PageRenderFailed, "Failed to render: " + diagnostic.Message, page.Route.UrlPath)
+            : diagnostic;
     }
 
     /// <summary>
