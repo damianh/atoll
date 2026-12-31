@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Atoll\Atoll.csproj" />
+    <ProjectReference Include="..\..\src\Atoll.Analyzers\Atoll.Analyzers.csproj" />
+    <ProjectReference Include="..\..\src\Atoll.Analyzers.CodeFixes\Atoll.Analyzers.CodeFixes.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="xunit.v3.core.mtp-v2" />
+    <PackageReference Include="Shouldly" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Workspaces" />
+  </ItemGroup>
+</Project>

@@ -74,7 +74,7 @@ possible:
 | Code | Problem |
 |---|---|
 | `ATOLL0001` | `IAtollPage` without `[PageRoute]` |
-| `ATOLL0002` | `[PageRoute]` on a type that isn't a page or endpoint |
+| `ATOLL0002` | `[PageRoute]` on a type that isn't a component or endpoint |
 | `ATOLL0003` | Island without a client directive |
 | `ATOLL0004` | Island with more than one client directive |
 | `ATOLL0005` | `[Layout]` type that isn't a component |

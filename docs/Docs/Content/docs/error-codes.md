@@ -32,22 +32,25 @@ ATOLL4003: Required parameter 'Title' was not provided for component 'Card'. Fix
 
 ## Analyzers
 
-The analyzers ship inside the `Atoll` package. You don't need to install anything else. They report warnings, so
-they never break a build unless you enable `TreatWarningsAsErrors`.
+The analyzers ship inside the `Atoll` package. You don't need to install anything else. They report warnings (and
+one suggestion), so they never break a build unless you enable `TreatWarningsAsErrors`. Configure their severity in
+`.editorconfig` like any other analyzer, e.g. `dotnet_diagnostic.ATOLL0001.severity = warning`.
 
 ### ATOLL0001
 
-**Page has no `[PageRoute]`.** A type implements `IAtollPage` but has no `[PageRoute]`, so its URL is inferred from the
-type name and changes if the type is renamed.
+**Page has no `[PageRoute]`** (suggestion). A type implements `IAtollPage` but has no `[PageRoute]`, so its URL is
+inferred from its file name and changes if the file is renamed. Convention-based routing is supported, so this is
+reported as a suggestion rather than a warning.
 
 **Fix:** add `[PageRoute("/path")]`. The code fix inserts a kebab-case route derived from the type name.
 
 ### ATOLL0002
 
-**`[PageRoute]` on a non-routable type.** `[PageRoute]` is only honoured on types that implement `IAtollPage` or
-`IAtollEndpoint`, so the attribute is ignored.
+**`[PageRoute]` on a non-routable type.** `[PageRoute]` is only honoured on components (`AtollComponent`, Razor
+slices) and endpoints (`IAtollEndpoint`). On any other type the attribute is ignored.
 
-**Fix:** implement `IAtollPage` (for HTML pages) or `IAtollEndpoint` (for JSON/text endpoints), or remove the attribute.
+**Fix:** derive from `AtollComponent` and implement `IAtollPage` (for HTML pages), implement `IAtollEndpoint` (for
+JSON/text endpoints), or remove the attribute.
 
 ### ATOLL0003
 
