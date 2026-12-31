@@ -13,6 +13,10 @@
     <PackageReference Include="System.CommandLine" />
   </ItemGroup>
   <ItemGroup>
+    <EmbeddedResource Include="..\..\skills\atoll\SKILL.md" LogicalName="Atoll.Cli.Agent.SKILL.md" Link="Agent\SKILL.md" />
+    <EmbeddedResource Include="..\..\skills\atoll\AGENTS.md" LogicalName="Atoll.Cli.Agent.AGENTS.md" Link="Agent\AGENTS.md" />
+  </ItemGroup>
+  <ItemGroup>
     <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleTo">
       <_Parameter1>Atoll.Integration.Tests</_Parameter1>
     </AssemblyAttribute>

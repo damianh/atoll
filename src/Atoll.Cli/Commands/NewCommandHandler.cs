@@ -180,6 +180,7 @@ public sealed class NewCommandHandler
         await WriteHomePageAsync(projectDir, name);
         await WriteMainLayoutAsync(projectDir);
         await WriteGitIgnoreAsync(projectDir);
+        await Agent.AgentFiles.WriteAsync(projectDir, force: false, CancellationToken.None);
 
         Console.WriteLine();
         Console.WriteLine($"  Created project at {projectDir}");
@@ -214,6 +215,7 @@ public sealed class NewCommandHandler
     {
         var content = """
             {
+              "$schema": "https://raw.githubusercontent.com/damianh/atoll/main/schemas/atoll.schema.json",
               "site": "",
               "base": "/",
               "outDir": "dist",

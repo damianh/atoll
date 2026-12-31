@@ -15,10 +15,11 @@ public sealed class CliCommandTests
     }
 
     [Fact]
-    public void ShouldHaveFiveSubcommands()
+    public void ShouldHaveAllSubcommands()
     {
         var rootCommand = CommandFactory.CreateRootCommand();
-        rootCommand.Subcommands.Count.ShouldBe(5);
+        rootCommand.Subcommands.Select(c => c.Name).ShouldBe(
+            ["build", "dev", "preview", "new", "export", "agent"], ignoreOrder: true);
     }
 
     [Fact]

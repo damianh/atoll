@@ -162,8 +162,46 @@ public static class CommandFactory
         rootCommand.Add(CreatePreviewCommand());
         rootCommand.Add(CreateNewCommand());
         rootCommand.Add(CreateExportCommand());
+        rootCommand.Add(CreateAgentCommand());
 
         return rootCommand;
+    }
+
+    /// <summary>
+    /// Creates the <c>agent</c> command group with the <c>init</c> subcommand, which writes AI agent guidance
+    /// (<c>AGENTS.md</c> and the Atoll skill) into the project.
+    /// </summary>
+    public static Command CreateAgentCommand()
+    {
+        var forceOption = new Option<bool>("--force")
+        {
+            Description = "Overwrite an existing AGENTS.md (the Atoll skill file is always refreshed)",
+            DefaultValueFactory = _ => false,
+        };
+
+        var init = new Command("init", "Write AGENTS.md and the Atoll agent skill (.github/skills/atoll/SKILL.md) into the project");
+        init.Add(forceOption);
+        init.SetAction(async (parseResult, cancellationToken) =>
+        {
+            var root = parseResult.GetValue<string>("--root")!;
+            var force = parseResult.GetValue(forceOption);
+            var written = await Agent.AgentFiles.WriteAsync(root, force, cancellationToken);
+            foreach (var path in written)
+            {
+                Console.WriteLine($"  wrote {path}");
+            }
+
+            if (!written.Contains(Agent.AgentFiles.AgentsFileName))
+            {
+                Console.WriteLine($"  kept existing {Agent.AgentFiles.AgentsFileName} (use --force to overwrite)");
+            }
+
+            return ExitCodes.Success;
+        });
+
+        var command = new Command("agent", "Configure the project for AI coding agents");
+        command.Add(init);
+        return command;
     }
 
     private static Option<int> CreatePortOption()
