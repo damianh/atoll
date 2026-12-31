@@ -26,7 +26,14 @@
   <ItemGroup>
     <ProjectReference Include="..\Atoll.Analyzers\Atoll.Analyzers.csproj" ReferenceOutputAssembly="false" PrivateAssets="all" />
     <ProjectReference Include="..\Atoll.Analyzers.CodeFixes\Atoll.Analyzers.CodeFixes.csproj" ReferenceOutputAssembly="false" PrivateAssets="all" />
-    <None Include="..\Atoll.Analyzers\bin\$(Configuration)\netstandard2.0\Atoll.Analyzers.dll" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
-    <None Include="..\Atoll.Analyzers.CodeFixes\bin\$(Configuration)\netstandard2.0\Atoll.Analyzers.CodeFixes.dll" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
   </ItemGroup>
+  <!-- Resolve analyzer outputs at pack time (rather than hard-coding bin/ paths) so they are not build inputs. -->
+  <Target Name="AddAnalyzersToPackage" BeforeTargets="_GetPackageFiles">
+    <MSBuild Projects="..\Atoll.Analyzers\Atoll.Analyzers.csproj;..\Atoll.Analyzers.CodeFixes\Atoll.Analyzers.CodeFixes.csproj" Targets="GetTargetPath" Properties="TargetFramework=netstandard2.0">
+      <Output TaskParameter="TargetOutputs" ItemName="_AtollAnalyzerAssembly" />
+    </MSBuild>
+    <ItemGroup>
+      <None Include="@(_AtollAnalyzerAssembly)" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
+    </ItemGroup>
+  </Target>
 </Project>
