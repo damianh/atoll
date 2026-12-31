@@ -53,6 +53,9 @@ Generated\ Files/
 [Bb]uild[Ll]og.*
 *.trx
 
+# Piston test artifacts
+/.piston/
+
 # NUnit
 *.VisualState.xml
 TestResult.xml
