@@ -15,7 +15,7 @@ namespace Atoll.Cli.Project;
 /// The result of loading an Atoll project: configuration, the compiled assembly, discovered routes and content services.
 /// Shared by <c>atoll build</c>, <c>atoll check</c> and <c>atoll mcp</c>.
 /// </summary>
-public sealed class LoadedProject
+public sealed class LoadedProject : IDisposable
 {
     /// <summary>Gets the absolute project root directory.</summary>
     public required string Root { get; init; }
@@ -58,6 +58,39 @@ public sealed class LoadedProject
 
     /// <summary>Gets whether the project compiled and its assembly loaded.</summary>
     public bool IsLoaded => Assembly is not null;
+
+    /// <summary>Gets the collectible load context of an isolated load, or <c>null</c>.</summary>
+    internal AssemblyLoadContext? LoadContext { get; init; }
+
+    /// <summary>Gets the shadow-copy directory of an isolated load, or <c>null</c>.</summary>
+    internal string? ShadowDirectory { get; init; }
+
+    /// <summary>
+    /// Unloads an isolated project (see <see cref="ProjectLoader.LoadAsync(string, BuildReporter, bool, CancellationToken)"/>)
+    /// and deletes its shadow copy. Does nothing for non-isolated loads.
+    /// </summary>
+    public void Unload()
+    {
+        if (LoadContext is { IsCollectible: true } context)
+        {
+            context.Unload();
+        }
+
+        if (ShadowDirectory is { } directory)
+        {
+            try
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Still in use until the load context is collected; it lives under the temp directory.
+            }
+        }
+    }
+
+    /// <inheritdoc />
+    public void Dispose() => Unload();
 }
 
 /// <summary>
@@ -74,9 +107,28 @@ public static partial class ProjectLoader
     /// <param name="diagnostics">Receives diagnostics (missing project, compiler errors, load failures, ...).</param>
     /// <param name="cancellationToken">A token to cancel the operation.</param>
     /// <returns>The loaded project. Check <see cref="LoadedProject.IsLoaded"/> before using the assembly.</returns>
+    public static Task<LoadedProject> LoadAsync(
+        string projectRoot,
+        BuildReporter diagnostics,
+        CancellationToken cancellationToken) =>
+        LoadAsync(projectRoot, diagnostics, isolated: false, cancellationToken);
+
+    /// <summary>
+    /// Loads the project at <paramref name="projectRoot"/>.
+    /// </summary>
+    /// <param name="projectRoot">The project root directory.</param>
+    /// <param name="diagnostics">Receives diagnostics (missing project, compiler errors, load failures, ...).</param>
+    /// <param name="isolated">
+    /// When <c>true</c>, the compiled output is shadow-copied and loaded into a collectible context so the project can
+    /// be rebuilt and reloaded by a long-running process (e.g. <c>atoll mcp</c>). Call <see cref="LoadedProject.Unload"/>
+    /// when done.
+    /// </param>
+    /// <param name="cancellationToken">A token to cancel the operation.</param>
+    /// <returns>The loaded project. Check <see cref="LoadedProject.IsLoaded"/> before using the assembly.</returns>
     public static async Task<LoadedProject> LoadAsync(
         string projectRoot,
         BuildReporter diagnostics,
+        bool isolated,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(projectRoot);
@@ -130,9 +182,18 @@ public static partial class ProjectLoader
         }
 
         Assembly assembly;
+        AssemblyLoadContext? loadContext = null;
+        string? shadowDirectory = null;
         try
         {
-            assembly = LoadAssembly(assemblyPath);
+            if (isolated)
+            {
+                (assembly, loadContext, shadowDirectory) = LoadIsolatedAssembly(assemblyPath);
+            }
+            else
+            {
+                assembly = LoadAssembly(assemblyPath);
+            }
         }
         catch (Exception ex)
         {
@@ -182,6 +243,8 @@ public static partial class ProjectLoader
             ServiceProps = serviceProps,
             CollectionQuery = query,
             ContentConfig = contentConfig,
+            LoadContext = loadContext,
+            ShadowDirectory = shadowDirectory,
         };
     }
 
@@ -508,6 +571,27 @@ public static partial class ProjectLoader
         var resolver = Commands.DepsJsonAssemblyResolver.Create(assemblyPath);
         resolver?.Attach(loadContext);
         return loadContext.LoadFromAssemblyPath(Path.GetFullPath(assemblyPath));
+    }
+
+    /// <summary>
+    /// Shadow-copies the output directory to a temp folder and loads the assembly from there into a collectible
+    /// context, so <c>bin/</c> is never locked and the project can be rebuilt while loaded.
+    /// </summary>
+    internal static (Assembly Assembly, AssemblyLoadContext Context, string ShadowDirectory) LoadIsolatedAssembly(string assemblyPath)
+    {
+        var absolutePath = Path.GetFullPath(assemblyPath);
+        var shadowDirectory = Path.Combine(
+            Path.GetTempPath(), "atoll-shadow", $"pid-{Environment.ProcessId}", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(shadowDirectory);
+        foreach (var file in Directory.EnumerateFiles(Path.GetDirectoryName(absolutePath)!))
+        {
+            File.Copy(file, Path.Combine(shadowDirectory, Path.GetFileName(file)), overwrite: true);
+        }
+
+        var shadowPath = Path.Combine(shadowDirectory, Path.GetFileName(absolutePath));
+        var loadContext = new AssemblyLoadContext("AtollIsolated", isCollectible: true);
+        Commands.DepsJsonAssemblyResolver.Create(shadowPath)?.Attach(loadContext);
+        return (loadContext.LoadFromAssemblyPath(shadowPath), loadContext, shadowDirectory);
     }
 
     [GeneratedRegex(@"^(?<file>.+?)(?:\((?<line>\d+)(?:,(?<col>\d+))?(?:[,-]\d+)*\))?\s*:\s*(?<sev>error|warning)\s+(?<code>[A-Za-z]+\d+)\s*:\s*(?<msg>.*?)(?:\s+\[[^\]]+\])?$")]

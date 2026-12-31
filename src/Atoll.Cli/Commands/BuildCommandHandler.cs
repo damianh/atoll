@@ -28,6 +28,11 @@ public sealed class BuildCommandHandler
     internal TextWriter? JsonOutput { get; init; }
 
     /// <summary>
+    /// Gets whether to load the project in an isolated, unloadable context (used by <c>atoll mcp</c>).
+    /// </summary>
+    internal bool IsolatedLoad { get; init; }
+
+    /// <summary>
     /// Executes the build command.
     /// </summary>
     /// <param name="projectRoot">The project root directory.</param>
@@ -57,7 +62,7 @@ public sealed class BuildCommandHandler
             ["Config", "Compile", "Content", "SSG", "CSS", "Assets", "Islands", "Core", "HTML", "Manifest", "Extras"]);
         bar.Advance();
         bar.Advance();
-        var project = await ProjectLoader.LoadAsync(projectRoot, reporter, cancellationToken);
+        using var project = await ProjectLoader.LoadAsync(projectRoot, reporter, IsolatedLoad, cancellationToken);
         projectRoot = project.Root;
         var config = project.Config;
         var outputDir = project.OutputDirectory;

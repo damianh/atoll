@@ -206,5 +206,5 @@ public sealed class PostsEndpoint : IAtollEndpoint
 |---|---|
 | `atoll check [--json]` | Validate config, content and routes without writing output |
 | `atoll build [--json]` | Static build; non-zero exit code on failure |
-| `atoll mcp` | Model Context Protocol server (stdio): routes, collections, entries, rendering, check, docs search |
+| `atoll mcp` | Model Context Protocol server (stdio): check, build, routes, collections, entries, render_page, search_docs/get_doc |
 | `atoll agent init` | (Re)write this skill and an `AGENTS.md` into a project |

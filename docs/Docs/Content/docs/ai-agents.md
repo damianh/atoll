@@ -89,16 +89,22 @@ current directory (or `--root`). It gives an agent live access to the site:
 
 | Tool | Description |
 |---|---|
-| `list_routes` | All routes with their type, layout and whether they are dynamic |
-| `list_collections` | Content collections with their schema and entry count |
-| `list_entries` | Entries of a collection (slug, file, frontmatter) |
-| `get_collection_schema` | The frontmatter schema of a collection (keys, types, required) |
-| `render_page` | Render a route to HTML |
-| `check` | Run `atoll check` and return the report |
-| `build` | Run `atoll build` and return the report |
-| `search_docs` | Search the Atoll documentation |
+| `check` | Recompile the project and validate `atoll.json`, routes and content (same report as `atoll check --json`) |
+| `build` | Build the static site (same report as `atoll build --json`) |
+| `list_routes` | All routes with their type, kind, layout and whether they are dynamic |
+| `list_collections` | Content collections with their schema, directory and entry counts |
+| `get_collection_schema` | The frontmatter schema of a collection (keys, types, required, defaults) |
+| `list_entries` | Entries of a collection (slug, file, URL, frontmatter) |
+| `render_page` | Render a URL (including dynamic routes) to HTML |
+| `search_docs` | Search the Atoll documentation bundled with this version of the CLI |
+| `get_doc` | Read a documentation page as Markdown (`cheat-sheet` and `error-codes` are good starting points) |
 
-The project is compiled when the server starts. Call `check` or `build` after editing code to pick up changes.
+The project is compiled on the first tool call that needs it. After editing pages, components or content, call `check`
+to recompile and reload it — the other tools keep using the last loaded build until then. Builds are loaded from a
+shadow copy, so the server never locks your `bin/` output and `dotnet build` keeps working alongside it.
+
+Diagnostics use the same `ATOLLnnnn` codes as the CLI (see [Error Codes](./error-codes)). Protocol traffic goes over
+stdout; logging and build output go to stderr.
 
 ### Configuration
 

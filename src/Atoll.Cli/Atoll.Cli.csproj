@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <PackAsTool>true</PackAsTool>
@@ -11,10 +11,13 @@
     <ProjectReference Include="..\Atoll.Middleware\Atoll.Middleware.csproj" />
     <ProjectReference Include="..\Atoll.Swell.Export\Atoll.Swell.Export.csproj" />
     <PackageReference Include="System.CommandLine" />
+    <PackageReference Include="ModelContextProtocol" />
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="..\..\skills\atoll\SKILL.md" LogicalName="Atoll.Cli.Agent.SKILL.md" Link="Agent\SKILL.md" />
     <EmbeddedResource Include="..\..\skills\atoll\AGENTS.md" LogicalName="Atoll.Cli.Agent.AGENTS.md" Link="Agent\AGENTS.md" />
+    <!-- Documentation pages, searchable offline through the atoll mcp search_docs / get_doc tools. -->
+    <EmbeddedResource Include="..\..\docs\Docs\Content\docs\**\*.md" LogicalName="Atoll.Cli.Docs.%(RecursiveDir)%(Filename)%(Extension)" Link="Mcp\Docs\%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
   <ItemGroup>
     <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleTo">

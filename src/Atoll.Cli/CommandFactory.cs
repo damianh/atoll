@@ -71,6 +71,21 @@ public static class CommandFactory
     }
 
     /// <summary>
+    /// Creates the <c>mcp</c> subcommand: run a Model Context Protocol server over stdio for AI agents.
+    /// </summary>
+    public static Command CreateMcpCommand()
+    {
+        var command = new Command("mcp", "Run a Model Context Protocol (MCP) server over stdio for AI coding agents");
+        command.SetAction(async (parseResult, cancellationToken) =>
+        {
+            var root = parseResult.GetValue<string>("--root")!;
+            return await Mcp.AtollMcpServer.RunAsync(root, cancellationToken);
+        });
+
+        return command;
+    }
+
+    /// <summary>
     /// Creates the <c>--json</c> option: write a machine-readable report to stdout and human-readable output to stderr.
     /// </summary>
     public static Option<bool> CreateJsonOption()
@@ -198,6 +213,7 @@ public static class CommandFactory
         rootCommand.Add(CreateNewCommand());
         rootCommand.Add(CreateExportCommand());
         rootCommand.Add(CreateAgentCommand());
+        rootCommand.Add(CreateMcpCommand());
 
         return rootCommand;
     }

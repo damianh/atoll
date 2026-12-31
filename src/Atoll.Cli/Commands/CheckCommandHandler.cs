@@ -80,6 +80,20 @@ public sealed class CheckCommandHandler
 
         var reporter = new BuildReporter();
         var project = await ProjectLoader.LoadAsync(projectRoot, reporter, cancellationToken);
+        return Check(project, reporter);
+    }
+
+    /// <summary>
+    /// Runs the checks against an already-loaded project.
+    /// </summary>
+    /// <param name="project">The loaded project (it may have failed to load).</param>
+    /// <param name="reporter">The reporter that received the load diagnostics; check diagnostics are added to it.</param>
+    /// <returns>The check results.</returns>
+    public static CheckResult Check(LoadedProject project, BuildReporter reporter)
+    {
+        ArgumentNullException.ThrowIfNull(project);
+        ArgumentNullException.ThrowIfNull(reporter);
+
         ProjectChecks.ValidateConfigFile(project.Root, reporter);
 
         IReadOnlyList<RouteReport>? routes = null;
