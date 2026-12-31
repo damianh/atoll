@@ -282,7 +282,7 @@ public sealed class AtollMcpTools
         Diagnostics = check.Diagnostics,
     };
 
-    private static string NormalizePath(string path)
+    internal static string NormalizePath(string path)
     {
         var trimmed = path.Trim();
         var query = trimmed.IndexOfAny(['?', '#']);
@@ -291,12 +291,15 @@ public sealed class AtollMcpTools
             trimmed = trimmed[..query];
         }
 
-        if (trimmed.EndsWith("index.html", StringComparison.OrdinalIgnoreCase))
+        trimmed = "/" + trimmed.Trim('/');
+
+        // Only a whole "index.html" segment maps to its directory; "/docs/notindex.html" is a distinct path.
+        if (trimmed.EndsWith("/index.html", StringComparison.OrdinalIgnoreCase))
         {
-            trimmed = trimmed[..^"index.html".Length];
+            trimmed = "/" + trimmed[..^"index.html".Length].Trim('/');
         }
 
-        return "/" + trimmed.Trim('/');
+        return trimmed;
     }
 
     private static string FriendlyTypeName(Type type)

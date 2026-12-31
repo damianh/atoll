@@ -32,6 +32,21 @@ public sealed class McpServerTests
         results.ShouldNotContain(r => r.Slug == "styling");
     }
 
+    [Theory]
+    [InlineData("/", "/")]
+    [InlineData("", "/")]
+    [InlineData("/index.html", "/")]
+    [InlineData("index.html", "/")]
+    [InlineData("/blog/", "/blog")]
+    [InlineData("/blog/index.html", "/blog")]
+    [InlineData("/blog/Index.HTML?x=1#top", "/blog")]
+    [InlineData("/docs/notindex.html", "/docs/notindex.html")]
+    [InlineData("/notindex.html", "/notindex.html")]
+    public void NormalizePathShouldOnlyStripIndexHtmlSegment(string path, string expected)
+    {
+        AtollMcpTools.NormalizePath(path).ShouldBe(expected);
+    }
+
     [Fact]
     public void GetDocShouldFailWithAvailablePagesForUnknownSlug()
     {
