@@ -128,6 +128,8 @@ public sealed class ComponentRenderingTests
             () => ComponentRenderer.RenderComponentAsync<RequiredParamComponent>(destination));
 
         ex.Message.ShouldContain("Required parameter 'Name'");
+        ex.Message.ShouldStartWith("ATOLL4003: ");
+        ex.Message.ShouldContain("https://damianh.github.io/atoll/error-codes/#atoll4003");
     }
 
     [Fact]

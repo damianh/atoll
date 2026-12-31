@@ -202,6 +202,37 @@ public sealed class TemplateInstantiationTests
         content.ShouldContain("<TargetFramework>net11.0</TargetFramework>");
     }
 
+    [Fact]
+    public async Task AllTemplatesShouldShipAgentGuidanceAndSchemaReference()
+    {
+        if (!_fixture.TemplatesInstalled) return;
+
+        foreach (var dir in new[] { _fixture.EmptyDir, _fixture.StarterDir, _fixture.BlogDir, _fixture.PortfolioDir, _fixture.SwellDir })
+        {
+            File.Exists(Path.Combine(dir, "AGENTS.md")).ShouldBeTrue(dir);
+            File.Exists(Path.Combine(dir, ".github", "skills", "atoll", "SKILL.md")).ShouldBeTrue(dir);
+            var config = await File.ReadAllTextAsync(Path.Combine(dir, "atoll.json"));
+            config.ShouldContain("\"$schema\"");
+        }
+    }
+
+    [Fact]
+    public async Task TemplateAgentFilesShouldMatchCanonicalSkill()
+    {
+        var templatesDir = Path.GetFullPath(
+            Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "templates"));
+        var skillDir = Path.GetFullPath(Path.Combine(templatesDir, "..", "skills", "atoll"));
+        var agents = await File.ReadAllTextAsync(Path.Combine(skillDir, "AGENTS.md"));
+        var skill = await File.ReadAllTextAsync(Path.Combine(skillDir, "SKILL.md"));
+
+        foreach (var template in Directory.GetDirectories(templatesDir, "atoll-*"))
+        {
+            // Run eng/sync-agent-files.ps1 if these fail.
+            (await File.ReadAllTextAsync(Path.Combine(template, "AGENTS.md"))).ShouldBe(agents, template);
+            (await File.ReadAllTextAsync(Path.Combine(template, ".github", "skills", "atoll", "SKILL.md"))).ShouldBe(skill, template);
+        }
+    }
+
     // ── atoll-empty ──
 
     [Fact]

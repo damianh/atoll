@@ -104,6 +104,17 @@ public sealed class BuildReporter
     }
 
     /// <summary>
+    /// Reports a fully-specified diagnostic (for example one created with
+    /// <see cref="BuildDiagnostic.Create(DiagnosticDescriptor, string, string?)"/>).
+    /// </summary>
+    /// <param name="diagnostic">The diagnostic to record.</param>
+    public void Report(BuildDiagnostic diagnostic)
+    {
+        ArgumentNullException.ThrowIfNull(diagnostic);
+        _diagnostics.Add(diagnostic);
+    }
+
+    /// <summary>
     /// Collects diagnostics from SSG results, including failed page errors.
     /// </summary>
     /// <param name="ssgResult">The SSG result to analyze.</param>
@@ -115,15 +126,29 @@ public sealed class BuildReporter
         {
             if (!page.IsSuccess)
             {
-                Error(
-                    $"Failed to render: {page.Error?.Message ?? "Unknown error"}",
-                    page.Route.UrlPath);
+                Report(DescribeRenderFailure(page));
             }
-            else if (page.Html.Length == 0)
+            else if (page.Html.Length == 0 && !page.IsSkipped)
             {
-                Warn("Page rendered with empty content", page.Route.UrlPath);
+                Report(BuildDiagnostic.Create(
+                    AtollDiagnostics.PageRenderedEmpty,
+                    "Page rendered with empty content",
+                    page.Route.UrlPath));
             }
         }
+    }
+
+    private static BuildDiagnostic DescribeRenderFailure(SsgPageResult page)
+    {
+        if (page.Error is null)
+        {
+            return BuildDiagnostic.Create(AtollDiagnostics.PageRenderFailed, "Failed to render: Unknown error", page.Route.UrlPath);
+        }
+
+        var diagnostic = AtollDiagnostics.FromException(page.Error, AtollDiagnostics.PageRenderFailed, page.Route.UrlPath);
+        return diagnostic.Code == AtollDiagnostics.PageRenderFailed.Code
+            ? BuildDiagnostic.Create(AtollDiagnostics.PageRenderFailed, "Failed to render: " + diagnostic.Message, page.Route.UrlPath)
+            : diagnostic;
     }
 
     /// <summary>
@@ -226,7 +251,8 @@ public sealed class BuildReporter
             foreach (var diag in _diagnostics.Where(d => d.Severity == DiagnosticSeverity.Warning))
             {
                 var source = diag.Source is not null ? $" [{diag.Source}]" : "";
-                sb.AppendLine($"  WARN {diag.Message}{source}");
+                var code = diag.Code is not null ? diag.Code + " " : "";
+                sb.AppendLine($"  WARN {code}{diag.Message}{source}");
             }
         }
 
@@ -237,7 +263,8 @@ public sealed class BuildReporter
             foreach (var diag in _diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error))
             {
                 var source = diag.Source is not null ? $" [{diag.Source}]" : "";
-                sb.AppendLine($"  ERR  {diag.Message}{source}");
+                var code = diag.Code is not null ? diag.Code + " " : "";
+                sb.AppendLine($"  ERR  {code}{diag.Message}{source}");
             }
         }
 

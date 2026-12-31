@@ -36,16 +36,65 @@ public static class CommandFactory
 
         var command = new Command("build", "Build the site for production (static site generation)");
         command.Add(noCacheOption);
+        var jsonOption = CreateJsonOption();
+        command.Add(jsonOption);
 
         command.SetAction(async (parseResult, cancellationToken) =>
         {
             var root = parseResult.GetValue<string>("--root")!;
             var noCache = parseResult.GetValue(noCacheOption);
+            var json = parseResult.GetValue(jsonOption);
             var handler = new Commands.BuildCommandHandler();
-            return await handler.ExecuteAsync(root, noCache, cancellationToken);
+            return await handler.ExecuteAsync(root, noCache, json, cancellationToken);
         });
 
         return command;
+    }
+
+    /// <summary>
+    /// Creates the <c>check</c> subcommand: validate configuration, routes and content without writing output.
+    /// </summary>
+    public static Command CreateCheckCommand()
+    {
+        var command = new Command("check", "Validate atoll.json, routes and content collections without building");
+        var jsonOption = CreateJsonOption();
+        command.Add(jsonOption);
+
+        command.SetAction(async (parseResult, cancellationToken) =>
+        {
+            var root = parseResult.GetValue<string>("--root")!;
+            var handler = new Commands.CheckCommandHandler();
+            return await handler.ExecuteAsync(root, parseResult.GetValue(jsonOption), cancellationToken);
+        });
+
+        return command;
+    }
+
+    /// <summary>
+    /// Creates the <c>mcp</c> subcommand: run a Model Context Protocol server over stdio for AI agents.
+    /// </summary>
+    public static Command CreateMcpCommand()
+    {
+        var command = new Command("mcp", "Run a Model Context Protocol (MCP) server over stdio for AI coding agents");
+        command.SetAction(async (parseResult, cancellationToken) =>
+        {
+            var root = parseResult.GetValue<string>("--root")!;
+            return await Mcp.AtollMcpServer.RunAsync(root, cancellationToken);
+        });
+
+        return command;
+    }
+
+    /// <summary>
+    /// Creates the <c>--json</c> option: write a machine-readable report to stdout and human-readable output to stderr.
+    /// </summary>
+    public static Option<bool> CreateJsonOption()
+    {
+        return new Option<bool>("--json")
+        {
+            Description = "Write a machine-readable JSON report to stdout (progress goes to stderr)",
+            DefaultValueFactory = _ => false,
+        };
     }
 
     /// <summary>
@@ -142,7 +191,7 @@ public static class CommandFactory
             var template = parseResult.GetValue(templateOption)!;
             var framework = parseResult.GetValue(frameworkOption)!;
             var handler = new Commands.NewCommandHandler();
-            await handler.ExecuteAsync(name, root, template, framework);
+            return await handler.ExecuteAsync(name, root, template, framework);
         });
 
         return command;
@@ -158,12 +207,52 @@ public static class CommandFactory
         var rootCommand = new RootCommand("Atoll — the .NET-native Astro-inspired framework");
         rootCommand.Add(rootOption);
         rootCommand.Add(CreateBuildCommand());
+        rootCommand.Add(CreateCheckCommand());
         rootCommand.Add(CreateDevCommand());
         rootCommand.Add(CreatePreviewCommand());
         rootCommand.Add(CreateNewCommand());
         rootCommand.Add(CreateExportCommand());
+        rootCommand.Add(CreateAgentCommand());
+        rootCommand.Add(CreateMcpCommand());
 
         return rootCommand;
+    }
+
+    /// <summary>
+    /// Creates the <c>agent</c> command group with the <c>init</c> subcommand, which writes AI agent guidance
+    /// (<c>AGENTS.md</c> and the Atoll skill) into the project.
+    /// </summary>
+    public static Command CreateAgentCommand()
+    {
+        var forceOption = new Option<bool>("--force")
+        {
+            Description = "Overwrite an existing AGENTS.md (the Atoll skill file is always refreshed)",
+            DefaultValueFactory = _ => false,
+        };
+
+        var init = new Command("init", "Write AGENTS.md and the Atoll agent skill (.github/skills/atoll/SKILL.md) into the project");
+        init.Add(forceOption);
+        init.SetAction(async (parseResult, cancellationToken) =>
+        {
+            var root = parseResult.GetValue<string>("--root")!;
+            var force = parseResult.GetValue(forceOption);
+            var written = await Agent.AgentFiles.WriteAsync(root, force, cancellationToken);
+            foreach (var path in written)
+            {
+                Console.WriteLine($"  wrote {path}");
+            }
+
+            if (!written.Contains(Agent.AgentFiles.AgentsFileName))
+            {
+                Console.WriteLine($"  kept existing {Agent.AgentFiles.AgentsFileName} (use --force to overwrite)");
+            }
+
+            return ExitCodes.Success;
+        });
+
+        var command = new Command("agent", "Configure the project for AI coding agents");
+        command.Add(init);
+        return command;
     }
 
     private static Option<int> CreatePortOption()

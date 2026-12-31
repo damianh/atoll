@@ -1,4 +1,5 @@
 using Atoll.Build.Content.Frontmatter;
+using Atoll.Build.Diagnostics;
 
 namespace Atoll.Build.Content.Collections;
 
@@ -168,9 +169,9 @@ public sealed class CollectionLoader
     {
         if (collection.SchemaType != typeof(TData))
         {
-            throw new InvalidOperationException(
+            throw new InvalidOperationException(AtollDiagnostics.CollectionSchemaMismatch.Format(
                 $"Collection '{collection.Name}' was defined with schema type " +
-                $"'{collection.SchemaType.Name}' but was queried with type '{typeof(TData).Name}'.");
+                $"'{collection.SchemaType.Name}' but was queried with type '{typeof(TData).Name}'."));
         }
     }
 }

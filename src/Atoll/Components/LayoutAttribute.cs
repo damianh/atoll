@@ -1,3 +1,4 @@
+using Atoll.Build.Diagnostics;
 using RazorSlices;
 
 namespace Atoll.Components;
@@ -76,8 +77,9 @@ public sealed class LayoutAttribute : Attribute
             && !typeof(IRazorSliceProxy).IsAssignableFrom(layoutType))
         {
             throw new ArgumentException(
-                $"Layout type '{layoutType.FullName}' must implement {nameof(IAtollComponent)} " +
-                $"or derive from {nameof(RazorSlice)}.",
+                AtollDiagnostics.InvalidLayoutType.Format(
+                    $"Layout type '{layoutType.FullName}' must implement {nameof(IAtollComponent)} " +
+                    $"or derive from {nameof(RazorSlice)}."),
                 nameof(layoutType));
         }
 

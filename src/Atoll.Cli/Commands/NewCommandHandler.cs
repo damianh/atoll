@@ -16,7 +16,7 @@ public sealed class NewCommandHandler
     /// </summary>
     /// <param name="name">The project name (also used as the directory name).</param>
     /// <param name="parentDirectory">The parent directory to create the project in.</param>
-    public Task ExecuteAsync(string name, string parentDirectory)
+    public Task<int> ExecuteAsync(string name, string parentDirectory)
         => ExecuteAsync(name, parentDirectory, "starter", "net10.0");
 
     /// <summary>
@@ -25,7 +25,7 @@ public sealed class NewCommandHandler
     /// <param name="name">The project name (also used as the directory name).</param>
     /// <param name="parentDirectory">The parent directory to create the project in.</param>
     /// <param name="template">The template name: empty, starter, blog, or portfolio.</param>
-    public Task ExecuteAsync(string name, string parentDirectory, string template)
+    public Task<int> ExecuteAsync(string name, string parentDirectory, string template)
         => ExecuteAsync(name, parentDirectory, template, "net10.0");
 
     /// <summary>
@@ -35,7 +35,8 @@ public sealed class NewCommandHandler
     /// <param name="parentDirectory">The parent directory to create the project in.</param>
     /// <param name="template">The template name: empty, starter, blog, or portfolio.</param>
     /// <param name="framework">The target framework, net10.0 or net11.0.</param>
-    public async Task ExecuteAsync(string name, string parentDirectory, string template, string framework)
+    /// <returns>The process exit code.</returns>
+    public async Task<int> ExecuteAsync(string name, string parentDirectory, string template, string framework)
     {
         if (framework is not ("net10.0" or "net11.0"))
         {
@@ -51,25 +52,25 @@ public sealed class NewCommandHandler
             var delegated = await TryDelegateToDotnetNewAsync(name, parentDirectory, template, framework);
             if (delegated)
             {
-                return;
+                return ExitCodes.Success;
             }
 
             // Non-starter template requested but not installed
             Console.WriteLine($"Error: The '{template}' template requires the Atoll.Templates pack.");
             Console.WriteLine("Install it with: dotnet new install Atoll.Templates");
             Console.WriteLine($"Then retry: atoll new {name} --template {template}");
-            return;
+            return ExitCodes.InvalidInput;
         }
 
         // Starter (default): also try dotnet new first, fall back to built-in
         var delegatedStarter = await TryDelegateToDotnetNewAsync(name, parentDirectory, "starter", framework);
         if (delegatedStarter)
         {
-            return;
+            return ExitCodes.Success;
         }
 
         // Built-in procedural scaffolding (fallback for starter)
-        await ScaffoldStarterAsync(name, parentDirectory, framework);
+        return await ScaffoldStarterAsync(name, parentDirectory, framework);
     }
 
     /// <summary>
@@ -155,14 +156,14 @@ public sealed class NewCommandHandler
     /// <summary>
     /// Scaffolds a new Atoll starter project procedurally (built-in fallback).
     /// </summary>
-    internal static async Task ScaffoldStarterAsync(string name, string parentDirectory, string framework = "net10.0")
+    internal static async Task<int> ScaffoldStarterAsync(string name, string parentDirectory, string framework = "net10.0")
     {
         var projectDir = Path.Combine(parentDirectory, name);
 
         if (Directory.Exists(projectDir) && Directory.GetFileSystemEntries(projectDir).Length > 0)
         {
             Console.WriteLine($"Error: Directory '{projectDir}' already exists and is not empty.");
-            return;
+            return ExitCodes.InvalidInput;
         }
 
         Console.WriteLine($"Atoll ({CliInfo.Version}) — creating new project '{name}'...");
@@ -180,6 +181,7 @@ public sealed class NewCommandHandler
         await WriteHomePageAsync(projectDir, name);
         await WriteMainLayoutAsync(projectDir);
         await WriteGitIgnoreAsync(projectDir);
+        await Agent.AgentFiles.WriteAsync(projectDir, force: false, CancellationToken.None);
 
         Console.WriteLine();
         Console.WriteLine($"  Created project at {projectDir}");
@@ -188,6 +190,7 @@ public sealed class NewCommandHandler
         Console.WriteLine($"    cd {name}");
         Console.WriteLine("    dotnet run");
         Console.WriteLine();
+        return ExitCodes.Success;
     }
 
     private static async Task WriteProjectFileAsync(string projectDir, string name, string framework)
@@ -214,6 +217,7 @@ public sealed class NewCommandHandler
     {
         var content = """
             {
+              "$schema": "https://raw.githubusercontent.com/damianh/atoll/main/schemas/atoll.schema.json",
               "site": "",
               "base": "/",
               "outDir": "dist",

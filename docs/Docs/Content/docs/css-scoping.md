@@ -35,10 +35,11 @@ Atoll will:
 
 ## Global styles
 
-Use `[GlobalStyle]` to opt out of scoping. Useful for base styles or third-party overrides:
+Add `[GlobalStyle]` alongside `[Styles]` to opt out of scoping. Useful for base styles or third-party overrides:
 
 ```csharp
-[GlobalStyle("body { font-family: system-ui; } a { color: navy; }")]
+[GlobalStyle]
+[Styles("body { font-family: system-ui; } a { color: navy; }")]
 public sealed class BaseStyles : AtollComponent
 {
     protected override Task RenderCoreAsync(RenderContext context) =>

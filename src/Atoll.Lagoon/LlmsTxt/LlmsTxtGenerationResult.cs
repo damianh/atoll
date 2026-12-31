@@ -37,4 +37,9 @@ public sealed class LlmsTxtGenerationResult
 
     /// <summary>Gets the time taken to generate and write the files.</summary>
     public TimeSpan Elapsed { get; }
+
+    /// <summary>
+    /// Gets the number of per-page Markdown files written (see <see cref="LlmsTxtGenerator.WriteMarkdownPages"/>).
+    /// </summary>
+    public int MarkdownPageCount { get; init; }
 }

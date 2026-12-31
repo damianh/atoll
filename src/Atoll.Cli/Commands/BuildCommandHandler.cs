@@ -6,6 +6,7 @@ using Atoll.Build.Diagnostics;
 using Atoll.Build.Pipeline;
 using Atoll.Build.Ssg;
 using Atoll.Cli.Output;
+using Atoll.Cli.Project;
 using Atoll.Configuration;
 using Atoll.Css;
 using Atoll.Islands;
@@ -22,27 +23,62 @@ namespace Atoll.Cli.Commands;
 public sealed class BuildCommandHandler
 {
     /// <summary>
+    /// Gets the destination for the <c>--json</c> report. Defaults to stdout; tests can capture it.
+    /// </summary>
+    internal TextWriter? JsonOutput { get; init; }
+
+    /// <summary>
+    /// Gets whether to load the project in an isolated, unloadable context (used by <c>atoll mcp</c>).
+    /// </summary>
+    internal bool IsolatedLoad { get; init; }
+
+    /// <summary>
     /// Executes the build command.
     /// </summary>
     /// <param name="projectRoot">The project root directory.</param>
     /// <param name="noCache">When <c>true</c>, skips reading the incremental build cache and forces a full rebuild.</param>
     /// <param name="cancellationToken">A token to cancel the build operation.</param>
-    /// <returns>Zero on success; nonzero when the build fails.</returns>
-    public async Task<int> ExecuteAsync(string projectRoot, bool noCache, CancellationToken cancellationToken)
+    /// <returns>The process exit code (see <see cref="ExitCodes"/>).</returns>
+    public Task<int> ExecuteAsync(string projectRoot, bool noCache, CancellationToken cancellationToken)
+        => ExecuteAsync(projectRoot, noCache, json: false, cancellationToken);
+
+    /// <summary>
+    /// Executes the build command.
+    /// </summary>
+    /// <param name="projectRoot">The project root directory.</param>
+    /// <param name="noCache">When <c>true</c>, skips reading the incremental build cache and forces a full rebuild.</param>
+    /// <param name="json">When <c>true</c>, writes a JSON report to stdout and human-readable progress to stderr.</param>
+    /// <param name="cancellationToken">A token to cancel the build operation.</param>
+    /// <returns>The process exit code (see <see cref="ExitCodes"/>).</returns>
+    public async Task<int> ExecuteAsync(string projectRoot, bool noCache, bool json, CancellationToken cancellationToken)
     {
+        using var output = new CliOutputScope(json, JsonOutput);
+        var reporter = new BuildReporter();
         var startTime = DateTime.UtcNow;
         Console.WriteLine($"Atoll ({CliInfo.Version}) — building site...");
 
-        // Phase 1: Config — load configuration
+        // Phase 1: Config, Phase 2: Compile — load configuration, build the user project and discover routes
         var bar = new ConsoleProgressBar(
             ["Config", "Compile", "Content", "SSG", "CSS", "Assets", "Islands", "Core", "HTML", "Manifest", "Extras"]);
         bar.Advance();
-        var config = await AtollConfigLoader.LoadAsync(projectRoot, cancellationToken);
-        var outputDir = AtollConfigLoader.ResolveOutputDirectory(config, projectRoot);
-        var publicDir = AtollConfigLoader.ResolvePublicDirectory(config, projectRoot);
-        var srcDir = AtollConfigLoader.ResolveSrcDirectory(config, projectRoot);
-        var basePath = AtollConfigLoader.NormalizeBasePath(config.Base);
+        bar.Advance();
+        using var project = await ProjectLoader.LoadAsync(projectRoot, reporter, IsolatedLoad, cancellationToken);
+        projectRoot = project.Root;
+        var config = project.Config;
+        var outputDir = project.OutputDirectory;
+        var publicDir = project.PublicDirectory;
+        var basePath = project.BasePath;
         var basePathForAssets = basePath == "/" ? "" : basePath;
+
+        if (!project.IsLoaded)
+        {
+            bar.Complete();
+            return Finish(output, reporter, project.FailureExitCode, startTime, projectRoot, outputDir, null);
+        }
+
+        var routes = project.Routes;
+        var assembly = project.Assembly!;
+        var assemblyPath = project.AssemblyPath;
 
         // Resolve incremental build cache path and load previous cache (if eligible)
         var cachePath = BuildCacheReader.GetCachePath(projectRoot, outputDir);
@@ -52,22 +88,12 @@ public sealed class BuildCommandHandler
             previousCache = BuildCacheReader.TryLoad(cachePath, CliInfo.Version);
         }
 
-        // Phase 2: Compile — build the user project and discover routes
-        bar.Advance();
-        var (routes, assembly, assemblyPath, compilationFailed) = await BuildAndDiscoverRoutesAsync(projectRoot, srcDir);
-        if (compilationFailed)
-        {
-            bar.Complete();
-            Console.WriteLine("  Build failed: Project build failed. Cannot discover routes.");
-            return 1;
-        }
-
         var assemblyHash = assemblyPath.Length > 0 ? InputHasher.HashAssembly(assemblyPath) : "";
 
         // Phase 3: Content — build service props (e.g. CollectionQuery)
         bar.Advance();
-        var serviceProps = BuildServiceProps(assembly, projectRoot);
-        var contentBaseDir = GetContentBaseDirectory(assembly, projectRoot) ?? "";
+        var serviceProps = project.ServiceProps;
+        var contentBaseDir = project.ContentConfig?.BaseDirectory ?? "";
         var contentHash = contentBaseDir.Length > 0 ? InputHasher.HashDirectory(contentBaseDir) : "";
 
         // SSG options
@@ -81,8 +107,25 @@ public sealed class BuildCommandHandler
 
         // Phase 4: SSG — generate static site (with incremental cache)
         bar.Advance();
+        ProjectChecks.ValidateRoutes(routes, reporter);
+        if (reporter.HasErrors)
+        {
+            bar.Complete();
+            return Finish(output, reporter, ExitCodes.DiagnosticErrors, startTime, projectRoot, outputDir, null);
+        }
+
         var generator = new StaticSiteGenerator(ssgOptions, serviceProps);
-        var ssgResult = await generator.GenerateAsync(routes, previousCache, assemblyHash, contentHash, cancellationToken);
+        SsgResult ssgResult;
+        try
+        {
+            ssgResult = await generator.GenerateAsync(routes, previousCache, assemblyHash, contentHash, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            reporter.Report(AtollDiagnostics.FromException(ex, AtollDiagnostics.PageRenderFailed));
+            bar.Complete();
+            return Finish(output, reporter, ExitCodes.DiagnosticErrors, startTime, projectRoot, outputDir, null);
+        }
 
         // Asset pipeline setup
         var pipelineOptions = new AssetPipelineOptions(outputDir)
@@ -98,9 +141,7 @@ public sealed class BuildCommandHandler
 
         // Phase 5: CSS — discover global CSS types
         bar.Advance();
-        var globalStyleTypes = assembly is not null
-            ? DiscoverGlobalStyleTypes(assembly)
-            : Array.Empty<Type>();
+        var globalStyleTypes = DiscoverGlobalStyleTypes(assembly);
 
         // Phase 6: Assets — run asset pipeline
         bar.Advance();
@@ -108,10 +149,7 @@ public sealed class BuildCommandHandler
 
         // Phase 7: Islands — write island JS assets from library providers
         bar.Advance();
-        if (assembly is not null)
-        {
-            await WriteIslandAssetsAsync(assembly, outputDir, cancellationToken);
-        }
+        await WriteIslandAssetsAsync(assembly, outputDir, cancellationToken);
 
         // Phase 8: Core — write core framework assets
         bar.Advance();
@@ -195,14 +233,13 @@ public sealed class BuildCommandHandler
         bar.Advance();
         bar.Complete();
 
-        var blockingLinkCount = 0;
-        if (assembly is not null && serviceProps.TryGetValue("Query", out var queryObj) && queryObj is CollectionQuery collectionQuery)
+        if (serviceProps.TryGetValue("Query", out var queryObj) && queryObj is CollectionQuery collectionQuery)
         {
             await GenerateSearchIndexAsync(assembly, collectionQuery, outputDir, cancellationToken);
-            blockingLinkCount = ValidateLinks(assembly, collectionQuery);
+            ValidateLinks(assembly, collectionQuery, reporter);
             await GenerateRedirectsAsync(assembly, collectionQuery, outputDir, cancellationToken);
             await GenerateOgImagesAsync(assembly, collectionQuery, outputDir, projectRoot, cancellationToken);
-            await GenerateLlmsTxtAsync(assembly, collectionQuery, outputDir, cancellationToken);
+            await GenerateLlmsTxtAsync(assembly, collectionQuery, outputDir, basePathForAssets, cancellationToken);
         }
 
         // Write updated build cache (persists hashes for the next incremental build)
@@ -231,7 +268,6 @@ public sealed class BuildCommandHandler
 
         // Report results
         var elapsed = DateTime.UtcNow - startTime;
-        var reporter = new BuildReporter();
         reporter.CollectFromSsgResult(ssgResult);
         reporter.CollectFromAssetResult(assetResult);
 
@@ -251,196 +287,91 @@ public sealed class BuildCommandHandler
             Console.Write(timings);
         }
 
-        var failures = new List<string>(2);
-        if (ssgResult.FailureCount > 0)
+        var exitCode = reporter.HasErrors ? ExitCodes.DiagnosticErrors : ExitCodes.Success;
+        Console.WriteLine(exitCode == ExitCodes.Success
+            ? $"  Done!   {outputDir}"
+            : $"  Build failed: {DescribeFailures(reporter)}.");
+
+        var pages = ssgResult.PageResults
+            .Select(p => new PageReport(
+                p.Route.UrlPath,
+                !p.IsSuccess ? "failed" : p.IsSkipped ? "skipped" : "rendered",
+                p.OutputPath.Length > 0 ? p.OutputPath : null,
+                Math.Round(p.Elapsed.TotalMilliseconds, 1)))
+            .ToList();
+
+        // Human-readable diagnostics were already printed by the summary; only JSON needs the report.
+        if (output.Json)
         {
-            failures.Add($"{ssgResult.FailureCount} page(s) failed to render");
+            output.Complete(CreateReport(reporter, exitCode, startTime, projectRoot, outputDir, pages), reporter.Diagnostics);
         }
 
-        if (blockingLinkCount > 0)
-        {
-            failures.Add($"{blockingLinkCount} broken link(s)");
-        }
-
-        if (failures.Count > 0)
-        {
-            Console.WriteLine($"  Build failed: {string.Join(", ", failures)}.");
-            return 1;
-        }
-
-        Console.WriteLine($"  Done!   {outputDir}");
-        return 0;
+        return exitCode;
     }
 
-    /// <summary>
-    /// Builds service props by discovering content configuration from the loaded assembly.
-    /// If the assembly implements <see cref="IContentConfiguration"/>, a <see cref="CollectionQuery"/>
-    /// is created and included as a service prop for injection into page components.
-    /// </summary>
-    private static IReadOnlyDictionary<string, object?> BuildServiceProps(
-        Assembly? assembly,
-        string projectRoot)
-    {
-        var props = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
-
-        if (assembly is null)
-        {
-            return props;
-        }
-
-        var collectionQuery = CreateCollectionQueryFromAssembly(assembly, projectRoot);
-        if (collectionQuery is not null)
-        {
-            props["Query"] = collectionQuery;
-        }
-
-        return props;
-    }
-
-    /// <summary>
-    /// Scans the assembly for an <see cref="IContentConfiguration"/> implementation
-    /// and creates a <see cref="CollectionQuery"/> from it.
-    /// </summary>
-    /// <summary>
-    /// Returns the resolved absolute path to the content base directory for the given assembly,
-    /// or <c>null</c> if the assembly does not implement <see cref="IContentConfiguration"/>.
-    /// Used to compute a content hash for incremental build cache comparisons.
-    /// </summary>
-    private static string? GetContentBaseDirectory(Assembly? assembly, string projectRoot)
-    {
-        if (assembly is null)
-        {
-            return null;
-        }
-
-        foreach (var type in assembly.GetExportedTypes())
-        {
-            if (type.IsAbstract || type.IsInterface)
-            {
-                continue;
-            }
-
-            if (!typeof(IContentConfiguration).IsAssignableFrom(type))
-            {
-                continue;
-            }
-
-            try
-            {
-                var configInstance = (IContentConfiguration)Activator.CreateInstance(type)!;
-                var collectionConfig = configInstance.Configure();
-                return Path.IsPathRooted(collectionConfig.BaseDirectory)
-                    ? collectionConfig.BaseDirectory
-                    : Path.GetFullPath(Path.Combine(projectRoot, collectionConfig.BaseDirectory));
-            }
-            catch
-            {
-                return null;
-            }
-        }
-
-        return null;
-    }
-
-    private static CollectionQuery? CreateCollectionQueryFromAssembly(
-        Assembly assembly,
-        string projectRoot)
-    {
-        Type? configType = null;
-
-        foreach (var type in assembly.GetExportedTypes())
-        {
-            if (type.IsAbstract || type.IsInterface)
-            {
-                continue;
-            }
-
-            if (!typeof(IContentConfiguration).IsAssignableFrom(type))
-            {
-                continue;
-            }
-
-            configType = type;
-            break;
-        }
-
-        if (configType is null)
-        {
-            return null;
-        }
-
-        var configInstance = (IContentConfiguration)Activator.CreateInstance(configType)!;
-        var collectionConfig = configInstance.Configure();
-
-        // Resolve the base directory relative to the project root
-        var resolvedBaseDir = Path.IsPathRooted(collectionConfig.BaseDirectory)
-            ? collectionConfig.BaseDirectory
-            : Path.GetFullPath(Path.Combine(projectRoot, collectionConfig.BaseDirectory));
-
-        // Create a new config with the resolved absolute path
-        var resolvedConfig = new CollectionConfig(resolvedBaseDir);
-        foreach (var kvp in collectionConfig.Collections)
-        {
-            resolvedConfig.AddCollection(kvp.Value);
-        }
-
-        var fileProvider = new PhysicalFileProvider();
-        var loader = new CollectionLoader(resolvedConfig, fileProvider);
-        return collectionConfig.Markdown is { } markdown
-            ? new CollectionQuery(loader, markdown)
-            : new CollectionQuery(loader);
-    }
-
-    /// <summary>
-    /// Builds the user project and discovers routable types from the compiled assembly.
-    /// Returns the route discovery results and whether compilation failed.
-    /// </summary>
-    private static async Task<(IReadOnlyList<RouteEntry> Routes, Assembly? Assembly, string AssemblyPath, bool CompilationFailed)> BuildAndDiscoverRoutesAsync(
+    private static int Finish(
+        CliOutputScope output,
+        BuildReporter reporter,
+        int exitCode,
+        DateTime startTime,
         string projectRoot,
-        string pagesDirectory)
+        string outputDir,
+        IReadOnlyList<PageReport>? pages)
     {
-        var csprojPath = FindProjectFile(projectRoot);
-        if (csprojPath is null)
+        if (!output.Json)
         {
-            Console.WriteLine("  Warning: No .csproj found — no routes to discover.");
-            return ([], null, "", false);
+            Console.WriteLine(exitCode == ExitCodes.CompilationFailed
+                ? "  Build failed: Project build failed."
+                : "  Build failed: The project could not be loaded.");
         }
 
-        // Build the project
-        var buildSuccess = await BuildProjectAsync(csprojPath);
-        if (!buildSuccess)
-        {
-            return ([], null, "", true);
-        }
-
-        // Find and load the assembly
-        var assemblyPath = FindOutputAssembly(csprojPath);
-        if (assemblyPath is null)
-        {
-            Console.WriteLine("  Warning: Could not locate compiled assembly — no routes to discover.");
-            return ([], null, "", false);
-        }
-
-        var assembly = LoadAssembly(assemblyPath);
-        if (assembly is null)
-        {
-            Console.WriteLine("  Warning: Failed to load assembly — no routes to discover.");
-            return ([], null, assemblyPath, false);
-        }
-
-        // Discover routes using assembly scanning
-        var discovery = new RouteDiscovery(pagesDirectory);
-        var routes = discovery.DiscoverRoutes(new[] { assembly });
-
-        // If file-based discovery found nothing (no Pages/ directory on disk),
-        // fall back to discovering from type metadata directly
-        if (routes.Count == 0)
-        {
-            routes = DiscoverRoutesFromTypes(assembly);
-        }
-
-        return (routes, assembly, assemblyPath, false);
+        output.Complete(CreateReport(reporter, exitCode, startTime, projectRoot, outputDir, pages), reporter.Diagnostics);
+        return exitCode;
     }
+
+    private static string DescribeFailures(BuildReporter reporter)
+    {
+        var errors = reporter.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).ToList();
+        var renderFailures = errors.Count(d => d.Code == AtollDiagnostics.PageRenderFailed.Code);
+        var brokenLinks = errors.Count(d => d.Code == AtollDiagnostics.BrokenLink.Code);
+        var other = errors.Count - renderFailures - brokenLinks;
+
+        var parts = new List<string>(3);
+        if (renderFailures > 0)
+        {
+            parts.Add($"{renderFailures} page(s) failed to render");
+        }
+
+        if (brokenLinks > 0)
+        {
+            parts.Add($"{brokenLinks} broken link(s)");
+        }
+
+        if (other > 0)
+        {
+            parts.Add($"{other} other error(s)");
+        }
+
+        return string.Join(", ", parts);
+    }
+
+    private static CliReport CreateReport(
+        BuildReporter reporter,
+        int exitCode,
+        DateTime startTime,
+        string projectRoot,
+        string outputDir,
+        IReadOnlyList<PageReport>? pages) => new()
+        {
+            Command = "build",
+            ExitCode = exitCode,
+            DurationMs = (long)(DateTime.UtcNow - startTime).TotalMilliseconds,
+            ProjectRoot = projectRoot,
+            OutputDirectory = outputDir,
+            Pages = pages,
+            Summary = CliReport.Summarize(reporter.Diagnostics),
+            Diagnostics = CliReport.ToReports(reporter.Diagnostics),
+        };
 
     /// <summary>
     /// Resolves referenced assemblies by probing the output directory first, then falling back
@@ -555,14 +486,14 @@ public sealed class BuildCommandHandler
     /// <c>Atoll.Lagoon.Validation.ILinkValidationConfiguration</c>.
     /// Uses reflection to avoid a hard dependency on <c>Atoll.Lagoon</c>.
     /// </summary>
-    private static int ValidateLinks(
+    private static void ValidateLinks(
         Assembly assembly,
-        CollectionQuery collectionQuery)
+        CollectionQuery collectionQuery,
+        BuildReporter reporter)
     {
         const string interfaceName = "Atoll.Lagoon.Validation.ILinkValidationConfiguration";
         const string validatorTypeName = "Atoll.Lagoon.Validation.LagoonLinkValidator";
 
-        // Find an ILinkValidationConfiguration implementation in the user's assembly
         Type? configType = null;
         Type? configInterface = null;
         foreach (var type in assembly.GetTypes())
@@ -583,25 +514,22 @@ public sealed class BuildCommandHandler
 
         if (configType is null || configInterface is null)
         {
-            return 0;
+            return;
         }
 
+        // Resolve the validator from the interface's own assembly so both live in the same load context.
         var validatorType = configInterface.Assembly.GetType(validatorTypeName);
-        if (validatorType is null)
-        {
-            Console.WriteLine("  Warning: ILinkValidationConfiguration found but LagoonLinkValidator could not be found.");
-            return 0;
-        }
-
         var getPages = configInterface.GetMethod("GetPages");
         var optionsProperty = configInterface.GetProperty("Options");
-        var validateMethod = getPages is not null && optionsProperty is not null
+        var validateMethod = validatorType is not null && getPages is not null && optionsProperty is not null
             ? validatorType.GetMethod("Validate", [getPages.ReturnType, optionsProperty.PropertyType])
             : null;
-        if (validateMethod is null || getPages is null || optionsProperty is null)
+        if (validatorType is null || getPages is null || optionsProperty is null || validateMethod is null)
         {
-            Console.WriteLine("  Warning: Could not find the Lagoon link validation API.");
-            return 0;
+            reporter.Report(BuildDiagnostic.Create(
+                AtollDiagnostics.IntegrationUnavailable,
+                $"{configType.FullName} implements ILinkValidationConfiguration but the Atoll.Lagoon link validation API could not be found; links were not validated."));
+            return;
         }
 
         var configInstance = Activator.CreateInstance(configType);
@@ -618,22 +546,27 @@ public sealed class BuildCommandHandler
         if (errorCount == 0)
         {
             Console.WriteLine($"  Links:   {linksChecked} checked across {pagesScanned} page(s) — all valid");
-            return 0;
+            return;
         }
 
-        Console.WriteLine($"  Links:   {errorCount} broken link(s) found across {pagesScanned} page(s):");
+        Console.WriteLine($"  Links:   {errorCount} broken link(s) found across {pagesScanned} page(s)");
+        bool treatAsErrors = ((dynamic)options).TreatAsErrors;
+        var severity = treatAsErrors ? DiagnosticSeverity.Error : DiagnosticSeverity.Warning;
+        var descriptor = AtollDiagnostics.BrokenLink;
         foreach (var error in validationResult.Errors)
         {
-            Console.WriteLine($"    ✗ {error.Message}");
+            reporter.Report(new BuildDiagnostic(severity, (string)error.Message, (string)error.SourcePage)
+            {
+                Code = descriptor.Code,
+                Hint = descriptor.Hint,
+                HelpUrl = descriptor.HelpUrl,
+            });
         }
 
-        bool treatAsErrors = ((dynamic)options).TreatAsErrors;
         if (!treatAsErrors)
         {
             Console.WriteLine($"  Warning: Link validation found {errorCount} broken link(s).");
         }
-
-        return treatAsErrors ? errorCount : 0;
     }
 
     /// <summary>
@@ -1098,6 +1031,7 @@ public sealed class BuildCommandHandler
         Assembly assembly,
         CollectionQuery collectionQuery,
         string outputDirectory,
+        string basePath,
         CancellationToken cancellationToken)
     {
         const string interfaceName = "Atoll.Lagoon.LlmsTxt.ILlmsTxtConfiguration";
@@ -1169,6 +1103,7 @@ public sealed class BuildCommandHandler
 
         // Create generator instance: new LlmsTxtGenerator(outputDirectory)
         var generator = Activator.CreateInstance(generatorType, outputDirectory)!;
+        generatorType.GetProperty("BasePath")?.SetValue(generator, basePath);
 
         // Find GenerateAsync(CollectionQuery, ILlmsTxtConfiguration, CancellationToken) by scanning methods
         MethodInfo? generateMethod = null;
@@ -1201,101 +1136,19 @@ public sealed class BuildCommandHandler
         // Get result stats via dynamic to avoid reflection on Task<T>.Result
         dynamic taskResult = task;
         int documentCount;
+        int markdownPageCount;
         try
         {
             documentCount = (int)taskResult.Result.DocumentCount;
+            markdownPageCount = (int)taskResult.Result.MarkdownPageCount;
         }
         catch
         {
             documentCount = 0;
+            markdownPageCount = 0;
         }
 
-        Console.WriteLine($"  LLMs:    {documentCount} document(s) exported to llms.txt");
-    }
-
-    /// <summary>
-    /// Discovers routes by scanning the assembly for types that implement
-    /// <see cref="IAtollPage"/>. Uses the <see cref="PageRouteAttribute"/> if present,
-    /// otherwise infers the route pattern from the type name.
-    /// </summary>
-    private static IReadOnlyList<RouteEntry> DiscoverRoutesFromTypes(Assembly assembly)
-    {
-        var entries = new List<RouteEntry>();
-
-        foreach (var type in assembly.GetExportedTypes())
-        {
-            if (type.IsAbstract || type.IsInterface)
-            {
-                continue;
-            }
-
-            if (!typeof(IAtollPage).IsAssignableFrom(type))
-            {
-                continue;
-            }
-
-            // Check for explicit [PageRoute] attribute first
-            var routeAttr = type.GetCustomAttribute<PageRouteAttribute>();
-            if (routeAttr is not null)
-            {
-                var pattern = routeAttr.Pattern.StartsWith('/')
-                    ? routeAttr.Pattern
-                    : "/" + routeAttr.Pattern;
-                entries.Add(new RouteEntry(pattern, type, pattern));
-                continue;
-            }
-
-            // Fall back to convention-based inference
-            var filePath = InferFilePathFromType(type);
-            var inferredEntries = RouteDiscovery.DiscoverRoutesFromEntries(
-                new[] { (filePath, type) });
-            entries.AddRange(inferredEntries);
-        }
-
-        return entries;
-    }
-
-    /// <summary>
-    /// Infers a route file path from a page type name using Atoll conventions.
-    /// </summary>
-    private static string InferFilePathFromType(Type type)
-    {
-        var name = type.Name;
-
-        // Strip "Page" suffix if present
-        if (name.EndsWith("Page", StringComparison.Ordinal))
-        {
-            name = name[..^4];
-        }
-
-        // Convert PascalCase to kebab-case path segments
-        // e.g., "BlogPost" -> "blog-post", "TagsIndex" -> "tags-index"
-        // Special case: "Index" -> "index" (root of directory)
-        if (name.Equals("Index", StringComparison.OrdinalIgnoreCase))
-        {
-            return "index.cs";
-        }
-
-        // Check if this is an index page for a subdirectory
-        // e.g., "BlogIndex" -> "blog/index.cs", "TagsIndex" -> "tags/index.cs"
-        if (name.EndsWith("Index", StringComparison.Ordinal))
-        {
-            var prefix = ToKebabCase(name[..^5]);
-            return prefix + "/index.cs";
-        }
-
-        // Check for dynamic route types (implement IStaticPathsProvider)
-        // e.g., "BlogPost" -> "blog/[slug].cs", "Tag" -> "tags/[tag].cs"
-        if (typeof(IStaticPathsProvider).IsAssignableFrom(type))
-        {
-            var segment = ToKebabCase(name);
-            // For dynamic routes, use the parent directory from namespace or type name
-            // and a [slug] parameter. The actual parameter name comes from GetStaticPaths.
-            return segment + "/[slug].cs";
-        }
-
-        // Static page: "About" -> "about.cs"
-        return ToKebabCase(name) + ".cs";
+        Console.WriteLine($"  LLMs:    {documentCount} document(s) exported to llms.txt, {markdownPageCount} Markdown page(s)");
     }
 
     /// <summary>
@@ -1351,147 +1204,4 @@ public sealed class BuildCommandHandler
         return RedirectMap.Empty;
     }
 
-    /// <summary>
-    /// Converts a PascalCase name to kebab-case.
-    /// </summary>
-    private static string ToKebabCase(string pascalCase)
-    {
-        if (pascalCase.Length == 0)
-        {
-            return pascalCase;
-        }
-
-        var chars = new List<char>(pascalCase.Length + 4);
-        for (var i = 0; i < pascalCase.Length; i++)
-        {
-            var c = pascalCase[i];
-            if (char.IsUpper(c) && i > 0)
-            {
-                chars.Add('-');
-            }
-
-            chars.Add(char.ToLowerInvariant(c));
-        }
-
-        return new string(chars.ToArray());
-    }
-
-    /// <summary>
-    /// Finds the .csproj file in the project root directory.
-    /// </summary>
-    private static string? FindProjectFile(string projectRoot)
-    {
-        var csprojFiles = Directory.GetFiles(projectRoot, "*.csproj", SearchOption.TopDirectoryOnly);
-        return csprojFiles.Length switch
-        {
-            0 => null,
-            1 => csprojFiles[0],
-            _ => csprojFiles[0], // Use first if multiple
-        };
-    }
-
-    /// <summary>
-    /// Builds the project using <c>dotnet build</c>.
-    /// </summary>
-    private static async Task<bool> BuildProjectAsync(string csprojPath)
-    {
-        var psi = new ProcessStartInfo
-        {
-            FileName = "dotnet",
-            Arguments = $"build \"{csprojPath}\" -c Release --nologo -v q",
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        };
-
-        using var process = Process.Start(psi);
-        if (process is null)
-        {
-            return false;
-        }
-
-        var outputTask = process.StandardOutput.ReadToEndAsync();
-        var errorTask = process.StandardError.ReadToEndAsync();
-        await process.WaitForExitAsync();
-        var output = await outputTask;
-        var error = await errorTask;
-
-        if (process.ExitCode != 0)
-        {
-            if (output.Length > 0)
-            {
-                Console.Write(output);
-            }
-
-            if (error.Length > 0)
-            {
-                Console.Write(error);
-            }
-        }
-
-        return process.ExitCode == 0;
-    }
-
-    /// <summary>
-    /// Finds the output assembly DLL for the project.
-    /// </summary>
-    private static string? FindOutputAssembly(string csprojPath)
-    {
-        var projectDir = Path.GetDirectoryName(csprojPath)!;
-        var projectName = Path.GetFileNameWithoutExtension(csprojPath);
-
-        // Check Release first, then Debug
-        var candidates = new[]
-        {
-            Path.Combine(projectDir, "bin", "Release"),
-            Path.Combine(projectDir, "bin", "Debug"),
-        };
-
-        foreach (var binDir in candidates)
-        {
-            if (!Directory.Exists(binDir))
-            {
-                continue;
-            }
-
-            // Find the TFM directory (e.g., net10.0)
-            var tfmDirs = Directory.GetDirectories(binDir);
-            foreach (var tfmDir in tfmDirs)
-            {
-                var dllPath = Path.Combine(tfmDir, projectName + ".dll");
-                if (File.Exists(dllPath))
-                {
-                    return dllPath;
-                }
-            }
-        }
-
-        return null;
-    }
-
-    /// <summary>
-    /// Loads an assembly from the specified path using an isolated load context.
-    /// </summary>
-    private static Assembly? LoadAssembly(string assemblyPath)
-    {
-        try
-        {
-            var loadContext = new AssemblyLoadContext("AtollBuild", isCollectible: false);
-
-            // Resolve transitive NuGet dependencies (e.g. TextMateSharp) by
-            // parsing the user project's .deps.json and probing the NuGet cache.
-            // AssemblyDependencyResolver does not work for class library projects
-            // (no .runtimeconfig.json), so we use our own resolver.
-            var resolver = DepsJsonAssemblyResolver.Create(assemblyPath);
-            resolver?.Attach(loadContext);
-
-            return loadContext.LoadFromAssemblyPath(Path.GetFullPath(assemblyPath));
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"  Warning: Failed to load assembly '{assemblyPath}': {ex.Message}");
-            return null;
-        }
-    }
 }

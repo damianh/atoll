@@ -22,4 +22,18 @@
     <EmbeddedResource Include="Islands\Assets\atoll-island.js" LogicalName="Atoll.Islands.Assets.atoll-island.js" />
     <EmbeddedResource Include="Islands\Assets\atoll-directives.js" LogicalName="Atoll.Islands.Assets.atoll-directives.js" />
   </ItemGroup>
+  <!-- Roslyn analyzers (ATOLL0001-ATOLL0006) ship inside the Atoll package so every consumer gets them. -->
+  <ItemGroup>
+    <ProjectReference Include="..\Atoll.Analyzers\Atoll.Analyzers.csproj" ReferenceOutputAssembly="false" PrivateAssets="all" />
+    <ProjectReference Include="..\Atoll.Analyzers.CodeFixes\Atoll.Analyzers.CodeFixes.csproj" ReferenceOutputAssembly="false" PrivateAssets="all" />
+  </ItemGroup>
+  <!-- Resolve analyzer outputs at pack time (rather than hard-coding bin/ paths) so they are not build inputs. -->
+  <Target Name="AddAnalyzersToPackage" BeforeTargets="_GetPackageFiles">
+    <MSBuild Projects="..\Atoll.Analyzers\Atoll.Analyzers.csproj;..\Atoll.Analyzers.CodeFixes\Atoll.Analyzers.CodeFixes.csproj" Targets="GetTargetPath" Properties="TargetFramework=netstandard2.0">
+      <Output TaskParameter="TargetOutputs" ItemName="_AtollAnalyzerAssembly" />
+    </MSBuild>
+    <ItemGroup>
+      <None Include="@(_AtollAnalyzerAssembly)" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
+    </ItemGroup>
+  </Target>
 </Project>

@@ -264,7 +264,7 @@ public sealed class StaticSiteGenerator
     /// <summary>
     /// Renders a page component to HTML, including layout wrapping and DOCTYPE injection.
     /// </summary>
-    private async Task<string> RenderPageToHtmlAsync(SsgRoute route)
+    internal async Task<string> RenderPageToHtmlAsync(SsgRoute route)
     {
         var componentType = route.ComponentType;
         var props = BuildProps(route);

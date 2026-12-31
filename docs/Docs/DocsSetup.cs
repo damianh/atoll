@@ -72,6 +72,10 @@ public static class DocsSetup
                 Items =
                 [
                     new SidebarItem { Label = "API Endpoints",           Link = "/api-endpoints" },
+                    new SidebarItem { Label = "CLI",                     Link = "/cli" },
+                    new SidebarItem { Label = "Error Codes",             Link = "/error-codes" },
+                    new SidebarItem { Label = "Cheat Sheet",             Link = "/cheat-sheet" },
+                    new SidebarItem { Label = "AI Agents",               Link = "/ai-agents" },
                 ],
             },
             new SidebarItem

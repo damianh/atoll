@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using Atoll.Build.Diagnostics;
 
 namespace Atoll.Build.Content.Frontmatter;
 
@@ -71,7 +72,7 @@ public sealed class FrontmatterValidationResult
         {
             var errorMessages = string.Join("; ", Errors.Select(e => e.ErrorMessage));
             throw new FrontmatterValidationException(
-                $"Frontmatter validation failed for '{entryId}': {errorMessages}",
+                AtollDiagnostics.ContentValidationFailed.Format($"Frontmatter validation failed for '{entryId}': {errorMessages}"),
                 Errors);
         }
     }

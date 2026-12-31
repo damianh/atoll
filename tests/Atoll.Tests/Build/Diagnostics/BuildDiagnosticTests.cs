@@ -55,4 +55,49 @@ public sealed class BuildDiagnosticTests
 
         diagnostic.Severity.ShouldBe(severity);
     }
-}
+
+    [Fact]
+    public void CreateShouldCopyCodeHintAndHelpUrlFromDescriptor()
+    {
+        var diagnostic = BuildDiagnostic.Create(AtollDiagnostics.PageRenderFailed, "Boom", "/about")
+            .WithLocation("Pages/About.cs", 12, 5);
+
+        diagnostic.ShouldSatisfyAllConditions(
+            () => diagnostic.Code.ShouldBe("ATOLL4001"),
+            () => diagnostic.Severity.ShouldBe(DiagnosticSeverity.Error),
+            () => diagnostic.Hint.ShouldBe(AtollDiagnostics.PageRenderFailed.Hint),
+            () => diagnostic.HelpUrl.ShouldBe("https://damianh.github.io/atoll/error-codes/#atoll4001"),
+            () => diagnostic.Source.ShouldBe("/about"),
+            () => diagnostic.ToString().ShouldBe("Pages/About.cs(12,5): error ATOLL4001: Boom [/about]"));
+    }
+
+    [Fact]
+    public void DiagnosticCodesShouldBeUnique()
+    {
+        AtollDiagnostics.All.Select(d => d.Code).ShouldBeUnique();
+    }
+
+    [Fact]
+    public void FromExceptionShouldRecoverCodeFromFormattedInnerExceptionMessage()
+    {
+        var thrown = new InvalidOperationException(
+            AtollDiagnostics.MissingRequiredParameter.Format("Required parameter 'Title' was not provided for component 'Card'."));
+        var wrapped = new System.Reflection.TargetInvocationException(thrown);
+
+        var diagnostic = AtollDiagnostics.FromException(wrapped, AtollDiagnostics.PageRenderFailed, "/");
+
+        diagnostic.ShouldSatisfyAllConditions(
+            () => diagnostic.Code.ShouldBe("ATOLL4003"),
+            () => diagnostic.Message.ShouldBe("Required parameter 'Title' was not provided for component 'Card'."),
+            () => diagnostic.Hint.ShouldBe(AtollDiagnostics.MissingRequiredParameter.Hint),
+            () => diagnostic.Source.ShouldBe("/"));
+    }
+
+    [Fact]
+    public void FromExceptionShouldUseFallbackForUncodedExceptions()
+    {
+        var diagnostic = AtollDiagnostics.FromException(new InvalidOperationException("Boom"), AtollDiagnostics.PageRenderFailed);
+
+        diagnostic.Code.ShouldBe("ATOLL4001");
+        diagnostic.Message.ShouldBe("Boom");
+    }}

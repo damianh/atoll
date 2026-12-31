@@ -1,3 +1,4 @@
+using Atoll.Build.Diagnostics;
 using YamlDotNet.Serialization;
 using YamlDotNet.Serialization.NamingConventions;
 
@@ -46,7 +47,7 @@ public static class FrontmatterBinder
         catch (YamlDotNet.Core.YamlException ex)
         {
             throw new FrontmatterBindingException(
-                $"Failed to bind YAML frontmatter to type '{typeof(T).Name}': {ex.Message}",
+                AtollDiagnostics.ContentValidationFailed.Format($"Failed to bind YAML frontmatter to type '{typeof(T).Name}': {ex.Message}"),
                 ex);
         }
     }
@@ -84,7 +85,7 @@ public static class FrontmatterBinder
         catch (YamlDotNet.Core.YamlException ex)
         {
             throw new FrontmatterBindingException(
-                $"Failed to bind YAML frontmatter to type '{targetType.Name}': {ex.Message}",
+                AtollDiagnostics.ContentValidationFailed.Format($"Failed to bind YAML frontmatter to type '{targetType.Name}': {ex.Message}"),
                 ex);
         }
     }
