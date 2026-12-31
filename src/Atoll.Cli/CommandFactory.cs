@@ -42,7 +42,7 @@ public static class CommandFactory
             var root = parseResult.GetValue<string>("--root")!;
             var noCache = parseResult.GetValue(noCacheOption);
             var handler = new Commands.BuildCommandHandler();
-            await handler.ExecuteAsync(root, noCache, cancellationToken);
+            return await handler.ExecuteAsync(root, noCache, cancellationToken);
         });
 
         return command;

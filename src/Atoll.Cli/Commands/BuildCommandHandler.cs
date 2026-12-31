@@ -27,7 +27,8 @@ public sealed class BuildCommandHandler
     /// <param name="projectRoot">The project root directory.</param>
     /// <param name="noCache">When <c>true</c>, skips reading the incremental build cache and forces a full rebuild.</param>
     /// <param name="cancellationToken">A token to cancel the build operation.</param>
-    public async Task ExecuteAsync(string projectRoot, bool noCache, CancellationToken cancellationToken)
+    /// <returns>Zero on success; nonzero when the build fails.</returns>
+    public async Task<int> ExecuteAsync(string projectRoot, bool noCache, CancellationToken cancellationToken)
     {
         var startTime = DateTime.UtcNow;
         Console.WriteLine($"Atoll ({CliInfo.Version}) — building site...");
@@ -53,7 +54,14 @@ public sealed class BuildCommandHandler
 
         // Phase 2: Compile — build the user project and discover routes
         bar.Advance();
-        var (routes, assembly, assemblyPath) = await BuildAndDiscoverRoutesAsync(projectRoot, srcDir);
+        var (routes, assembly, assemblyPath, compilationFailed) = await BuildAndDiscoverRoutesAsync(projectRoot, srcDir);
+        if (compilationFailed)
+        {
+            bar.Complete();
+            Console.WriteLine("  Build failed: Project build failed. Cannot discover routes.");
+            return 1;
+        }
+
         var assemblyHash = assemblyPath.Length > 0 ? InputHasher.HashAssembly(assemblyPath) : "";
 
         // Phase 3: Content — build service props (e.g. CollectionQuery)
@@ -243,6 +251,7 @@ public sealed class BuildCommandHandler
         }
 
         Console.WriteLine($"  Done!   {outputDir}");
+        return 0;
     }
 
     /// <summary>
@@ -366,9 +375,9 @@ public sealed class BuildCommandHandler
 
     /// <summary>
     /// Builds the user project and discovers routable types from the compiled assembly.
-    /// Returns the discovered routes, the loaded assembly, and the resolved assembly path.
+    /// Returns the route discovery results and whether compilation failed.
     /// </summary>
-    private static async Task<(IReadOnlyList<RouteEntry> Routes, Assembly? Assembly, string AssemblyPath)> BuildAndDiscoverRoutesAsync(
+    private static async Task<(IReadOnlyList<RouteEntry> Routes, Assembly? Assembly, string AssemblyPath, bool CompilationFailed)> BuildAndDiscoverRoutesAsync(
         string projectRoot,
         string pagesDirectory)
     {
@@ -376,15 +385,14 @@ public sealed class BuildCommandHandler
         if (csprojPath is null)
         {
             Console.WriteLine("  Warning: No .csproj found — no routes to discover.");
-            return ([], null, "");
+            return ([], null, "", false);
         }
 
         // Build the project
         var buildSuccess = await BuildProjectAsync(csprojPath);
         if (!buildSuccess)
         {
-            Console.WriteLine("  Error: Project build failed. Cannot discover routes.");
-            return ([], null, "");
+            return ([], null, "", true);
         }
 
         // Find and load the assembly
@@ -392,14 +400,14 @@ public sealed class BuildCommandHandler
         if (assemblyPath is null)
         {
             Console.WriteLine("  Warning: Could not locate compiled assembly — no routes to discover.");
-            return ([], null, "");
+            return ([], null, "", false);
         }
 
         var assembly = LoadAssembly(assemblyPath);
         if (assembly is null)
         {
             Console.WriteLine("  Warning: Failed to load assembly — no routes to discover.");
-            return ([], null, assemblyPath);
+            return ([], null, assemblyPath, false);
         }
 
         // Discover routes using assembly scanning
@@ -413,7 +421,7 @@ public sealed class BuildCommandHandler
             routes = DiscoverRoutesFromTypes(assembly);
         }
 
-        return (routes, assembly, assemblyPath);
+        return (routes, assembly, assemblyPath, false);
     }
 
     /// <summary>
@@ -1448,14 +1456,22 @@ public sealed class BuildCommandHandler
             return false;
         }
 
+        var outputTask = process.StandardOutput.ReadToEndAsync();
+        var errorTask = process.StandardError.ReadToEndAsync();
         await process.WaitForExitAsync();
+        var output = await outputTask;
+        var error = await errorTask;
 
         if (process.ExitCode != 0)
         {
-            var error = await process.StandardError.ReadToEndAsync();
+            if (output.Length > 0)
+            {
+                Console.Write(output);
+            }
+
             if (error.Length > 0)
             {
-                Console.WriteLine($"  Build errors:\n{error}");
+                Console.Write(error);
             }
         }
 
