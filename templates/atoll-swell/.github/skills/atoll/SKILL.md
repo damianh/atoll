@@ -174,7 +174,8 @@ be present — `atoll check` reports violations with the file path.
 
 ### Scoped CSS
 
-`[Styles(".card { padding: 1rem }")]` on a component scopes CSS to it; `[GlobalStyle("body { ... }")]` is unscoped.
+`[Styles(".card { padding: 1rem }")]` on a component scopes CSS to it; add `[GlobalStyle]` next to `[Styles(...)]` to
+emit that CSS unscoped (resets, base typography).
 
 ### API endpoint
 

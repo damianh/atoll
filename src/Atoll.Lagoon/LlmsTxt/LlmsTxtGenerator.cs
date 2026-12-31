@@ -43,6 +43,21 @@ public sealed class LlmsTxtGenerator
     }
 
     /// <summary>
+    /// Gets or sets the site base path (e.g. <c>/docs</c>) prefixed to every link in <c>llms.txt</c>,
+    /// so links resolve when the site is hosted under a sub-path. Defaults to an empty string (root).
+    /// </summary>
+    public string BasePath { get; init; } = "";
+
+    /// <summary>
+    /// Gets or sets whether a raw Markdown copy of each document that has a
+    /// <see cref="LlmsTxtDocumentInput.MarkdownBody"/> is written next to its HTML page
+    /// (<c>/guide/</c> → <c>/guide.md</c>), following the llms.txt convention of serving clean Markdown at the
+    /// page URL with <c>.md</c> appended. When enabled, <c>llms.txt</c> links point at these Markdown files.
+    /// Defaults to <c>true</c>.
+    /// </summary>
+    public bool WriteMarkdownPages { get; init; } = true;
+
+    /// <summary>
     /// Generates <c>llms.txt</c> (and optionally <c>llms-full.txt</c>) from documents provided
     /// by the <paramref name="configuration"/> and writes them to the output directory.
     /// </summary>
@@ -63,22 +78,7 @@ public sealed class LlmsTxtGenerator
         var siteInfo = configuration.GetSiteInfo();
         var documents = configuration.GetDocuments(query).ToList();
 
-        Directory.CreateDirectory(_outputDirectory);
-
-        var llmsTxtPath = Path.Combine(_outputDirectory, "llms.txt");
-        var llmsTxtContent = BuildLlmsTxt(siteInfo, documents);
-        await File.WriteAllTextAsync(llmsTxtPath, llmsTxtContent, Utf8NoBom, cancellationToken);
-
-        string? llmsFullTxtPath = null;
-        if (documents.Any(d => d.MarkdownBody is not null))
-        {
-            llmsFullTxtPath = Path.Combine(_outputDirectory, "llms-full.txt");
-            var llmsFullContent = BuildLlmsFullTxt(siteInfo, documents);
-            await File.WriteAllTextAsync(llmsFullTxtPath, llmsFullContent, Utf8NoBom, cancellationToken);
-        }
-
-        sw.Stop();
-        return new LlmsTxtGenerationResult(documents.Count, llmsTxtPath, llmsFullTxtPath, sw.Elapsed);
+        return await WriteAsync(siteInfo, documents, sw, cancellationToken);
     }
 
     /// <summary>
@@ -99,24 +99,76 @@ public sealed class LlmsTxtGenerator
 
         var sw = Stopwatch.StartNew();
 
-        var documentList = documents.ToList();
+        return await WriteAsync(siteInfo, documents.ToList(), sw, cancellationToken);
+    }
 
+    private async Task<LlmsTxtGenerationResult> WriteAsync(
+        LlmsTxtSiteInfo siteInfo,
+        IReadOnlyList<LlmsTxtDocumentInput> documents,
+        Stopwatch sw,
+        CancellationToken cancellationToken)
+    {
         Directory.CreateDirectory(_outputDirectory);
 
+        var markdownPageCount = 0;
+        if (WriteMarkdownPages)
+        {
+            foreach (var doc in documents)
+            {
+                if (doc.MarkdownBody is null)
+                {
+                    continue;
+                }
+
+                var path = Path.Combine(_outputDirectory, GetMarkdownPagePath(doc.Href).TrimStart('/'));
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                await File.WriteAllTextAsync(path, BuildMarkdownPage(doc), Utf8NoBom, cancellationToken);
+                markdownPageCount++;
+            }
+        }
+
         var llmsTxtPath = Path.Combine(_outputDirectory, "llms.txt");
-        var llmsTxtContent = BuildLlmsTxt(siteInfo, documentList);
+        var llmsTxtContent = BuildLlmsTxt(siteInfo, documents, BasePath, WriteMarkdownPages);
         await File.WriteAllTextAsync(llmsTxtPath, llmsTxtContent, Utf8NoBom, cancellationToken);
 
         string? llmsFullTxtPath = null;
-        if (documentList.Any(d => d.MarkdownBody is not null))
+        if (documents.Any(d => d.MarkdownBody is not null))
         {
             llmsFullTxtPath = Path.Combine(_outputDirectory, "llms-full.txt");
-            var llmsFullContent = BuildLlmsFullTxt(siteInfo, documentList);
+            var llmsFullContent = BuildLlmsFullTxt(siteInfo, documents);
             await File.WriteAllTextAsync(llmsFullTxtPath, llmsFullContent, Utf8NoBom, cancellationToken);
         }
 
         sw.Stop();
-        return new LlmsTxtGenerationResult(documentList.Count, llmsTxtPath, llmsFullTxtPath, sw.Elapsed);
+        return new LlmsTxtGenerationResult(documents.Count, llmsTxtPath, llmsFullTxtPath, sw.Elapsed)
+        {
+            MarkdownPageCount = markdownPageCount,
+        };
+    }
+
+    /// <summary>
+    /// Maps a page href to the site-relative path of its Markdown copy:
+    /// <c>/guide/</c> → <c>/guide.md</c>, <c>/</c> → <c>/index.md</c>.
+    /// </summary>
+    internal static string GetMarkdownPagePath(string href)
+    {
+        var trimmed = href.Split('#', '?')[0].Trim('/');
+        return "/" + (trimmed.Length == 0 ? "index" : trimmed) + ".md";
+    }
+
+    internal static string BuildMarkdownPage(LlmsTxtDocumentInput doc)
+    {
+        var sb = new StringBuilder();
+        sb.Append("# ").AppendLine(doc.Title);
+        if (!string.IsNullOrWhiteSpace(doc.Description))
+        {
+            sb.AppendLine();
+            sb.Append("> ").AppendLine(doc.Description);
+        }
+
+        sb.AppendLine();
+        sb.AppendLine(doc.MarkdownBody!.TrimEnd());
+        return sb.ToString();
     }
 
     /// <summary>
@@ -124,7 +176,19 @@ public sealed class LlmsTxtGenerator
     /// H1 title, optional blockquote, H2-grouped link lists.
     /// </summary>
     internal static string BuildLlmsTxt(LlmsTxtSiteInfo siteInfo, IReadOnlyList<LlmsTxtDocumentInput> documents)
+        => BuildLlmsTxt(siteInfo, documents, "", false);
+
+    /// <summary>
+    /// Builds the <c>llms.txt</c> index content, prefixing links with <paramref name="basePath"/> and
+    /// linking to Markdown copies of pages when <paramref name="linkMarkdownPages"/> is set.
+    /// </summary>
+    internal static string BuildLlmsTxt(
+        LlmsTxtSiteInfo siteInfo,
+        IReadOnlyList<LlmsTxtDocumentInput> documents,
+        string basePath,
+        bool linkMarkdownPages)
     {
+        var prefix = basePath.TrimEnd('/');
         var sb = new StringBuilder();
 
         // H1 title
@@ -148,7 +212,15 @@ public sealed class LlmsTxtGenerator
 
             foreach (var doc in docs)
             {
-                sb.Append("- [").Append(doc.Title).Append("](").Append(doc.Href).Append(')');
+                                var href = linkMarkdownPages && doc.MarkdownBody is not null
+                    ? GetMarkdownPagePath(doc.Href)
+                    : doc.Href;
+                if (href.StartsWith('/'))
+                {
+                    href = prefix + href;
+                }
+
+                sb.Append("- [").Append(doc.Title).Append("](").Append(href).Append(')');
 
                 if (!string.IsNullOrWhiteSpace(doc.Description))
                 {

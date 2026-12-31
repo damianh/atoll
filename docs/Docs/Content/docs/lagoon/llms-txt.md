@@ -11,12 +11,13 @@ Lagoon can generate `llms.txt` and `llms-full.txt` files at build time, followin
 
 - **`llms.txt`** — a structured index of links to your documentation pages, grouped by section
 - **`llms-full.txt`** — the same index with each page's full markdown body inlined (only generated when at least one document provides a markdown body)
+- **Per-page Markdown** — every document with a markdown body is also written as raw Markdown next to its HTML page, at the page URL with `.md` appended (`/guide/` → `/guide.md`). `llms.txt` links point at these files, so agents can fetch exactly the page they need
 
 ## How it works
 
 1. **Implement `ILlmsTxtConfiguration`** in your project to describe your site and documents.
 2. **`atoll build`** discovers your implementation at build time by scanning the compiled assembly — no registration required.
-3. **`LlmsTxtGenerator`** writes `llms.txt` (and optionally `llms-full.txt`) to the output directory.
+3. **`LlmsTxtGenerator`** writes `llms.txt`, the per-page `.md` files and (optionally) `llms-full.txt` to the output directory. The site `base` path from `atoll.json` is prefixed to every link.
 
 ## Implementing `ILlmsTxtConfiguration`
 
@@ -88,12 +89,12 @@ new LlmsTxtSiteInfo(string Title, string? Description)
 
 ## Getting Started
 
-- [Getting Started](/docs/getting-started): Install and create your first project.
+- [Getting Started](/docs/getting-started.md): Install and create your first project.
 
 ## Basics
 
-- [Components](/docs/components): Build reusable UI with AtollComponent.
-- [Layouts](/docs/layouts): Wrap pages with shared HTML structure.
+- [Components](/docs/components.md): Build reusable UI with AtollComponent.
+- [Layouts](/docs/layouts.md): Wrap pages with shared HTML structure.
 ```
 
 ### `llms-full.txt` (expanded)
@@ -110,3 +111,12 @@ The `LlmsTxtGenerator.GenerateAsync()` return value provides generation metadata
 | `LlmsTxtPath` | `string` | Full output path of the written `llms.txt` file |
 | `LlmsFullTxtPath` | `string?` | Full output path of `llms-full.txt`, or `null` if not generated |
 | `Elapsed` | `TimeSpan` | Time taken to generate and write the files |
+| `MarkdownPageCount` | `int` | Number of per-page `.md` files written |
+
+## Generator options
+ calling `LlmsTxtGenerator` directly (outside `atoll build`), set these init properties:
+
+| Property | Default | Description |
+|---|---|---|
+| `BasePath` | `""` | Prefix for every site-relative link in `llms.txt` (e.g. `/docs` when the site is hosted under a sub-path) |
+| `WriteMarkdownPages` | `true` | Write a raw `.md` copy of each document that has a `MarkdownBody` and link `llms.txt` entries to it |

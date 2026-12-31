@@ -88,8 +88,15 @@ Full guides and API details live in [`docs/`](docs/Docs/Content/docs/):
 | [CSS Scoping](docs/Docs/Content/docs/css-scoping.md) | Automatic per-component CSS isolation |
 | [API Endpoints](docs/Docs/Content/docs/api-endpoints.md) | Structured HTTP responses with `IAtollEndpoint` |
 | [Static Site Generation](docs/Docs/Content/docs/static-site-generation.md) | Generate a complete static site with `StaticSiteGenerator` |
-| [Configuration](docs/Docs/Content/docs/configuration.md) | Project settings via `atoll.yaml` |
+| [Configuration](docs/Docs/Content/docs/configuration.md) | Project settings via `atoll.json` |
 | [HTTP Caching](docs/Docs/Content/docs/caching.md) | Cache-control, ETags, and `_headers` file generation |
+| [CLI](docs/Docs/Content/docs/cli.md) | Commands, `--json` output and exit codes |
+| [Error Codes](docs/Docs/Content/docs/error-codes.md) | Every `ATOLLnnnn` diagnostic with its fix |
+| [Cheat Sheet](docs/Docs/Content/docs/cheat-sheet.md) | The whole public API on one page |
+| [AI Agents](docs/Docs/Content/docs/ai-agents.md) | Agent skill, `llms.txt`, analyzers and the `atoll mcp` server |
+
+> **Using an AI coding agent?** Point it at [`llms.txt`](https://damianh.github.io/atoll/llms.txt) or the
+> [cheat sheet](https://damianh.github.io/atoll/cheat-sheet.md), and run `atoll agent init` in your project.
 
 ## Sample Sites
 

@@ -36,16 +36,31 @@ public static class CommandFactory
 
         var command = new Command("build", "Build the site for production (static site generation)");
         command.Add(noCacheOption);
+        var jsonOption = CreateJsonOption();
+        command.Add(jsonOption);
 
         command.SetAction(async (parseResult, cancellationToken) =>
         {
             var root = parseResult.GetValue<string>("--root")!;
             var noCache = parseResult.GetValue(noCacheOption);
+            var json = parseResult.GetValue(jsonOption);
             var handler = new Commands.BuildCommandHandler();
-            return await handler.ExecuteAsync(root, noCache, cancellationToken);
+            return await handler.ExecuteAsync(root, noCache, json, cancellationToken);
         });
 
         return command;
+    }
+
+    /// <summary>
+    /// Creates the <c>--json</c> option: write a machine-readable report to stdout and human-readable output to stderr.
+    /// </summary>
+    public static Option<bool> CreateJsonOption()
+    {
+        return new Option<bool>("--json")
+        {
+            Description = "Write a machine-readable JSON report to stdout (progress goes to stderr)",
+            DefaultValueFactory = _ => false,
+        };
     }
 
     /// <summary>
@@ -142,7 +157,7 @@ public static class CommandFactory
             var template = parseResult.GetValue(templateOption)!;
             var framework = parseResult.GetValue(frameworkOption)!;
             var handler = new Commands.NewCommandHandler();
-            await handler.ExecuteAsync(name, root, template, framework);
+            return await handler.ExecuteAsync(name, root, template, framework);
         });
 
         return command;

@@ -210,6 +210,46 @@ public sealed class LlmsTxtGeneratorTests : IDisposable
         content.ShouldContain("## Documentation");
     }
 
+    // ── Per-page Markdown and base path ──
+
+    [Fact]
+    public async Task ShouldWriteMarkdownPageAndLinkToItWithBasePath()
+    {
+        var siteInfo = new LlmsTxtSiteInfo("Docs", null);
+        var documents = new[]
+        {
+            new LlmsTxtDocumentInput("Guide", "/guide/") { Description = "How to", MarkdownBody = "Body text." },
+            new LlmsTxtDocumentInput("Home", "/") { MarkdownBody = "Welcome." },
+            new LlmsTxtDocumentInput("External", "https://example.com/x"),
+        };
+        var generator = new LlmsTxtGenerator(_outputDir) { BasePath = "/atoll/" };
+
+        var result = await generator.GenerateAsync(siteInfo, documents, _ct);
+
+        result.MarkdownPageCount.ShouldBe(2);
+        var page = await File.ReadAllTextAsync(Path.Combine(_outputDir, "guide.md"), _ct);
+        page.ShouldBe("# Guide\n\n> How to\n\nBody text.\n".ReplaceLineEndings());
+        File.Exists(Path.Combine(_outputDir, "index.md")).ShouldBeTrue();
+
+        var index = await File.ReadAllTextAsync(Path.Combine(_outputDir, "llms.txt"), _ct);
+        index.ShouldContain("- [Guide](/atoll/guide.md): How to");
+        index.ShouldContain("- [Home](/atoll/index.md)");
+        index.ShouldContain("- [External](https://example.com/x)");
+    }
+
+    [Fact]
+    public async Task ShouldNotWriteMarkdownPagesWhenDisabled()
+    {
+        var documents = new[] { new LlmsTxtDocumentInput("Guide", "/guide/") { MarkdownBody = "Body." } };
+        var generator = new LlmsTxtGenerator(_outputDir) { WriteMarkdownPages = false };
+
+        var result = await generator.GenerateAsync(new LlmsTxtSiteInfo("Docs", null), documents, _ct);
+
+        result.MarkdownPageCount.ShouldBe(0);
+        File.Exists(Path.Combine(_outputDir, "guide.md")).ShouldBeFalse();
+        (await File.ReadAllTextAsync(result.LlmsTxtPath, _ct)).ShouldContain("- [Guide](/guide/)");
+    }
+
     // ── llms-full.txt ──
 
     [Fact]
