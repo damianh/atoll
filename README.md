@@ -183,6 +183,10 @@ atoll dev
 atoll build
 ```
 
+`atoll build` exits with a nonzero status if the project fails to compile, any page fails to render,
+or link validation finds broken links with `treatAsErrors` enabled (the default).
+With `treatAsErrors: false`, broken links are warnings and do not fail the build.
+
 ## License
 
 See [LICENSE](LICENSE) for details.

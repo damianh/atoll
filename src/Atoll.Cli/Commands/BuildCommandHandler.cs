@@ -27,7 +27,8 @@ public sealed class BuildCommandHandler
     /// <param name="projectRoot">The project root directory.</param>
     /// <param name="noCache">When <c>true</c>, skips reading the incremental build cache and forces a full rebuild.</param>
     /// <param name="cancellationToken">A token to cancel the build operation.</param>
-    public async Task ExecuteAsync(string projectRoot, bool noCache, CancellationToken cancellationToken)
+    /// <returns>Zero on success; nonzero when the build fails.</returns>
+    public async Task<int> ExecuteAsync(string projectRoot, bool noCache, CancellationToken cancellationToken)
     {
         var startTime = DateTime.UtcNow;
         Console.WriteLine($"Atoll ({CliInfo.Version}) — building site...");
@@ -53,7 +54,14 @@ public sealed class BuildCommandHandler
 
         // Phase 2: Compile — build the user project and discover routes
         bar.Advance();
-        var (routes, assembly, assemblyPath) = await BuildAndDiscoverRoutesAsync(projectRoot, srcDir);
+        var (routes, assembly, assemblyPath, compilationFailed) = await BuildAndDiscoverRoutesAsync(projectRoot, srcDir);
+        if (compilationFailed)
+        {
+            bar.Complete();
+            Console.WriteLine("  Build failed: Project build failed. Cannot discover routes.");
+            return 1;
+        }
+
         var assemblyHash = assemblyPath.Length > 0 ? InputHasher.HashAssembly(assemblyPath) : "";
 
         // Phase 3: Content — build service props (e.g. CollectionQuery)
@@ -187,10 +195,11 @@ public sealed class BuildCommandHandler
         bar.Advance();
         bar.Complete();
 
+        var blockingLinkCount = 0;
         if (assembly is not null && serviceProps.TryGetValue("Query", out var queryObj) && queryObj is CollectionQuery collectionQuery)
         {
             await GenerateSearchIndexAsync(assembly, collectionQuery, outputDir, cancellationToken);
-            await ValidateLinksAsync(assembly, collectionQuery);
+            blockingLinkCount = ValidateLinks(assembly, collectionQuery);
             await GenerateRedirectsAsync(assembly, collectionQuery, outputDir, cancellationToken);
             await GenerateOgImagesAsync(assembly, collectionQuery, outputDir, projectRoot, cancellationToken);
             await GenerateLlmsTxtAsync(assembly, collectionQuery, outputDir, cancellationToken);
@@ -242,7 +251,25 @@ public sealed class BuildCommandHandler
             Console.Write(timings);
         }
 
+        var failures = new List<string>(2);
+        if (ssgResult.FailureCount > 0)
+        {
+            failures.Add($"{ssgResult.FailureCount} page(s) failed to render");
+        }
+
+        if (blockingLinkCount > 0)
+        {
+            failures.Add($"{blockingLinkCount} broken link(s)");
+        }
+
+        if (failures.Count > 0)
+        {
+            Console.WriteLine($"  Build failed: {string.Join(", ", failures)}.");
+            return 1;
+        }
+
         Console.WriteLine($"  Done!   {outputDir}");
+        return 0;
     }
 
     /// <summary>
@@ -366,9 +393,9 @@ public sealed class BuildCommandHandler
 
     /// <summary>
     /// Builds the user project and discovers routable types from the compiled assembly.
-    /// Returns the discovered routes, the loaded assembly, and the resolved assembly path.
+    /// Returns the route discovery results and whether compilation failed.
     /// </summary>
-    private static async Task<(IReadOnlyList<RouteEntry> Routes, Assembly? Assembly, string AssemblyPath)> BuildAndDiscoverRoutesAsync(
+    private static async Task<(IReadOnlyList<RouteEntry> Routes, Assembly? Assembly, string AssemblyPath, bool CompilationFailed)> BuildAndDiscoverRoutesAsync(
         string projectRoot,
         string pagesDirectory)
     {
@@ -376,15 +403,14 @@ public sealed class BuildCommandHandler
         if (csprojPath is null)
         {
             Console.WriteLine("  Warning: No .csproj found — no routes to discover.");
-            return ([], null, "");
+            return ([], null, "", false);
         }
 
         // Build the project
         var buildSuccess = await BuildProjectAsync(csprojPath);
         if (!buildSuccess)
         {
-            Console.WriteLine("  Error: Project build failed. Cannot discover routes.");
-            return ([], null, "");
+            return ([], null, "", true);
         }
 
         // Find and load the assembly
@@ -392,14 +418,14 @@ public sealed class BuildCommandHandler
         if (assemblyPath is null)
         {
             Console.WriteLine("  Warning: Could not locate compiled assembly — no routes to discover.");
-            return ([], null, "");
+            return ([], null, "", false);
         }
 
         var assembly = LoadAssembly(assemblyPath);
         if (assembly is null)
         {
             Console.WriteLine("  Warning: Failed to load assembly — no routes to discover.");
-            return ([], null, assemblyPath);
+            return ([], null, assemblyPath, false);
         }
 
         // Discover routes using assembly scanning
@@ -413,7 +439,7 @@ public sealed class BuildCommandHandler
             routes = DiscoverRoutesFromTypes(assembly);
         }
 
-        return (routes, assembly, assemblyPath);
+        return (routes, assembly, assemblyPath, false);
     }
 
     /// <summary>
@@ -529,7 +555,7 @@ public sealed class BuildCommandHandler
     /// <c>Atoll.Lagoon.Validation.ILinkValidationConfiguration</c>.
     /// Uses reflection to avoid a hard dependency on <c>Atoll.Lagoon</c>.
     /// </summary>
-    private static async Task ValidateLinksAsync(
+    private static int ValidateLinks(
         Assembly assembly,
         CollectionQuery collectionQuery)
     {
@@ -538,6 +564,7 @@ public sealed class BuildCommandHandler
 
         // Find an ILinkValidationConfiguration implementation in the user's assembly
         Type? configType = null;
+        Type? configInterface = null;
         foreach (var type in assembly.GetTypes())
         {
             if (type.IsAbstract || type.IsInterface)
@@ -549,128 +576,64 @@ public sealed class BuildCommandHandler
             if (iface is not null)
             {
                 configType = type;
+                configInterface = iface;
                 break;
             }
         }
 
-        if (configType is null)
+        if (configType is null || configInterface is null)
         {
-            return;
+            return 0;
         }
 
-        // Resolve LagoonLinkValidator from the assembly's dependencies
-        Type? validatorType = null;
-        foreach (var referencedAssembly in AppDomain.CurrentDomain.GetAssemblies())
-        {
-            validatorType = referencedAssembly.GetType(validatorTypeName);
-            if (validatorType is not null)
-            {
-                break;
-            }
-        }
-
-        // Also try to find it via the assembly directory
+        var validatorType = configInterface.Assembly.GetType(validatorTypeName);
         if (validatorType is null)
         {
-            var assemblyDir = Path.GetDirectoryName(assembly.Location);
-            if (assemblyDir is not null)
-            {
-                var lagoonDll = Path.Combine(assemblyDir, "Atoll.Lagoon.dll");
-                if (File.Exists(lagoonDll))
-                {
-                    try
-                    {
-                        var lagoonAssembly = Assembly.LoadFrom(lagoonDll);
-                        validatorType = lagoonAssembly.GetType(validatorTypeName);
-                    }
-                    catch
-                    {
-                        // Ignore load failures
-                    }
-                }
-            }
+            Console.WriteLine("  Warning: ILinkValidationConfiguration found but LagoonLinkValidator could not be found.");
+            return 0;
         }
 
-        if (validatorType is null)
+        var getPages = configInterface.GetMethod("GetPages");
+        var optionsProperty = configInterface.GetProperty("Options");
+        var validateMethod = getPages is not null && optionsProperty is not null
+            ? validatorType.GetMethod("Validate", [getPages.ReturnType, optionsProperty.PropertyType])
+            : null;
+        if (validateMethod is null || getPages is null || optionsProperty is null)
         {
-            Console.WriteLine("  Warning: ILinkValidationConfiguration found but Atoll.Lagoon assembly could not be loaded.");
-            return;
+            Console.WriteLine("  Warning: Could not find the Lagoon link validation API.");
+            return 0;
         }
 
-        // Create config and validator instances
-        var configInstance = Activator.CreateInstance(configType)!;
-        var validator = Activator.CreateInstance(validatorType)!;
-
-        // Find Validate(CollectionQuery, ILinkValidationConfiguration) overload
-        MethodInfo? validateMethod = null;
-        foreach (var method in validatorType.GetMethods())
-        {
-            if (method.Name != "Validate")
-            {
-                continue;
-            }
-
-            var parameters = method.GetParameters();
-            if (parameters.Length == 2
-                && parameters[0].ParameterType == typeof(CollectionQuery))
-            {
-                validateMethod = method;
-                break;
-            }
-        }
-
-        if (validateMethod is null)
-        {
-            Console.WriteLine("  Warning: Could not find Validate method on LagoonLinkValidator.");
-            return;
-        }
-
-        // Validate is synchronous — no Task wrapping needed
-        var result = validateMethod.Invoke(validator, [collectionQuery, configInstance]);
-        await Task.CompletedTask;
-
-        if (result is null)
-        {
-            return;
-        }
-
-        // Read result properties via dynamic
-        dynamic validationResult = result;
-        int pagesScanned;
-        int linksChecked;
-        int errorCount;
-        try
-        {
-            pagesScanned = (int)validationResult.PagesScanned;
-            linksChecked = (int)validationResult.LinksChecked;
-            errorCount = (int)validationResult.Errors.Count;
-        }
-        catch
-        {
-            return;
-        }
+        var configInstance = Activator.CreateInstance(configType);
+        var pages = getPages.Invoke(configInstance, [collectionQuery]);
+        var options = optionsProperty.GetValue(configInstance)
+            ?? throw new InvalidOperationException("Link validation configuration returned no options.");
+        var validator = Activator.CreateInstance(validatorType);
+        dynamic validationResult = validateMethod.Invoke(validator, [pages, options])
+            ?? throw new InvalidOperationException("Lagoon link validation returned no result.");
+        int pagesScanned = validationResult.PagesScanned;
+        int linksChecked = validationResult.LinksChecked;
+        int errorCount = validationResult.Errors.Count;
 
         if (errorCount == 0)
         {
             Console.WriteLine($"  Links:   {linksChecked} checked across {pagesScanned} page(s) — all valid");
-            return;
+            return 0;
         }
 
         Console.WriteLine($"  Links:   {errorCount} broken link(s) found across {pagesScanned} page(s):");
-        try
+        foreach (var error in validationResult.Errors)
         {
-            foreach (var error in validationResult.Errors)
-            {
-                Console.WriteLine($"    ✗ {error.Message}");
-            }
-        }
-        catch
-        {
-            // Ignore enumeration failures
+            Console.WriteLine($"    ✗ {error.Message}");
         }
 
-        Console.WriteLine();
-        Console.WriteLine($"  Error: Link validation failed — {errorCount} broken link(s) detected.");
+        bool treatAsErrors = ((dynamic)options).TreatAsErrors;
+        if (!treatAsErrors)
+        {
+            Console.WriteLine($"  Warning: Link validation found {errorCount} broken link(s).");
+        }
+
+        return treatAsErrors ? errorCount : 0;
     }
 
     /// <summary>
@@ -1448,14 +1411,22 @@ public sealed class BuildCommandHandler
             return false;
         }
 
+        var outputTask = process.StandardOutput.ReadToEndAsync();
+        var errorTask = process.StandardError.ReadToEndAsync();
         await process.WaitForExitAsync();
+        var output = await outputTask;
+        var error = await errorTask;
 
         if (process.ExitCode != 0)
         {
-            var error = await process.StandardError.ReadToEndAsync();
+            if (output.Length > 0)
+            {
+                Console.Write(output);
+            }
+
             if (error.Length > 0)
             {
-                Console.WriteLine($"  Build errors:\n{error}");
+                Console.Write(error);
             }
         }
 
