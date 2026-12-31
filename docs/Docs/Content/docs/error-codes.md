@@ -124,8 +124,8 @@ diagnostic with their file and line. Exit code `3`.
 
 ### ATOLL2002
 
-**Dynamic route has no static paths.** A page with parameters (e.g. `/blog/[slug]`) does not implement
-`IStaticPathsProvider`, so `atoll build` cannot pre-render it. It still works in the dev and ASP.NET Core servers.
+**Dynamic page has no static paths.** A page with parameters (e.g. `/blog/[slug]`) does not implement
+`IStaticPathsProvider`, so `atoll build` cannot enumerate which pages to generate and fails.
 
 **Fix:** implement `GetStaticPathsAsync()` and return one `StaticPath` per parameter value.
 

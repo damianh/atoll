@@ -41,7 +41,7 @@ Every command accepts `--root <dir>` (default: the current directory).
 Diagnostics are printed in a compiler-like format so editors, CI log parsers and AI agents can pick them up:
 
 ```text
-  Content/blog/hello.md: error ATOLL3001: Required property 'Title' is missing. [blog]
+  Content/blog/hello.md(1): error ATOLL3001: The Title field is required. (frontmatter key 'title') [blog]
       hint: Add the missing frontmatter keys (camelCase of the schema property names) or fix their values to match the schema types.
       help: https://damianh.github.io/atoll/error-codes/#atoll3001
 ```
@@ -77,8 +77,9 @@ atoll check --json | jq '.diagnostics[] | select(.severity == "error")'
     {
       "code": "ATOLL3001",
       "severity": "error",
-      "message": "Required property 'Title' is missing.",
+      "message": "The Title field is required. (frontmatter key 'title')",
       "file": "C:/src/my-site/Content/blog/hello.md",
+      "line": 1,
       "source": "blog",
       "hint": "Add the missing frontmatter keys ...",
       "helpUrl": "https://damianh.github.io/atoll/error-codes/#atoll3001"

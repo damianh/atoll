@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.Loader;
 using Atoll.Build.Content.Collections;
+using Atoll.Build.Content.Frontmatter;
 using Atoll.Build.Diagnostics;
 using Atoll.Build.Pipeline;
 using Atoll.Build.Ssg;
@@ -102,8 +103,30 @@ public sealed class BuildCommandHandler
 
         // Phase 4: SSG — generate static site (with incremental cache)
         bar.Advance();
+        ProjectChecks.ValidateRoutes(routes, reporter);
+        if (reporter.HasErrors)
+        {
+            bar.Complete();
+            return Finish(output, reporter, ExitCodes.DiagnosticErrors, startTime, projectRoot, outputDir, null);
+        }
+
         var generator = new StaticSiteGenerator(ssgOptions, serviceProps);
-        var ssgResult = await generator.GenerateAsync(routes, previousCache, assemblyHash, contentHash, cancellationToken);
+        SsgResult ssgResult;
+        try
+        {
+            ssgResult = await generator.GenerateAsync(routes, previousCache, assemblyHash, contentHash, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            var inner = ex is TargetInvocationException { InnerException: { } e } ? e : ex;
+            reporter.Report(BuildDiagnostic.Create(
+                inner is FrontmatterValidationException or FrontmatterBindingException
+                    ? AtollDiagnostics.ContentValidationFailed
+                    : AtollDiagnostics.PageRenderFailed,
+                inner.Message));
+            bar.Complete();
+            return Finish(output, reporter, ExitCodes.DiagnosticErrors, startTime, projectRoot, outputDir, null);
+        }
 
         // Asset pipeline setup
         var pipelineOptions = new AssetPipelineOptions(outputDir)

@@ -19,7 +19,7 @@ public sealed class CliCommandTests
     {
         var rootCommand = CommandFactory.CreateRootCommand();
         rootCommand.Subcommands.Select(c => c.Name).ShouldBe(
-            ["build", "dev", "preview", "new", "export", "agent"], ignoreOrder: true);
+            ["build", "check", "dev", "preview", "new", "export", "agent"], ignoreOrder: true);
     }
 
     [Fact]

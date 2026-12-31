@@ -64,9 +64,9 @@ public static class AtollDiagnostics
 
     /// <summary>A dynamic route cannot be pre-rendered.</summary>
     public static readonly DiagnosticDescriptor DynamicRouteWithoutStaticPaths = new(
-        "ATOLL2002", "Dynamic route has no static paths", DiagnosticSeverity.Warning,
-        "Implement IStaticPathsProvider.GetStaticPathsAsync() so `atoll build` can enumerate the route's parameter values. "
-        + "Without it the route is only served by the dev/ASP.NET Core server.");
+        "ATOLL2002", "Dynamic page has no static paths", DiagnosticSeverity.Error,
+        "Implement IStaticPathsProvider.GetStaticPathsAsync() so `atoll build` can enumerate the route's parameter values "
+        + "(return one StaticPath per page to generate).");
 
     /// <summary>No routes were discovered.</summary>
     public static readonly DiagnosticDescriptor NoRoutes = new(

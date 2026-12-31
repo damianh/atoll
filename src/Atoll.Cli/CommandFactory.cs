@@ -52,6 +52,25 @@ public static class CommandFactory
     }
 
     /// <summary>
+    /// Creates the <c>check</c> subcommand: validate configuration, routes and content without writing output.
+    /// </summary>
+    public static Command CreateCheckCommand()
+    {
+        var command = new Command("check", "Validate atoll.json, routes and content collections without building");
+        var jsonOption = CreateJsonOption();
+        command.Add(jsonOption);
+
+        command.SetAction(async (parseResult, cancellationToken) =>
+        {
+            var root = parseResult.GetValue<string>("--root")!;
+            var handler = new Commands.CheckCommandHandler();
+            return await handler.ExecuteAsync(root, parseResult.GetValue(jsonOption), cancellationToken);
+        });
+
+        return command;
+    }
+
+    /// <summary>
     /// Creates the <c>--json</c> option: write a machine-readable report to stdout and human-readable output to stderr.
     /// </summary>
     public static Option<bool> CreateJsonOption()
@@ -173,6 +192,7 @@ public static class CommandFactory
         var rootCommand = new RootCommand("Atoll — the .NET-native Astro-inspired framework");
         rootCommand.Add(rootOption);
         rootCommand.Add(CreateBuildCommand());
+        rootCommand.Add(CreateCheckCommand());
         rootCommand.Add(CreateDevCommand());
         rootCommand.Add(CreatePreviewCommand());
         rootCommand.Add(CreateNewCommand());

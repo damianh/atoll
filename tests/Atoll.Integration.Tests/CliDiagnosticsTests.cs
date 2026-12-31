@@ -3,6 +3,7 @@ using Atoll.Build.Diagnostics;
 using Atoll.Cli;
 using Atoll.Cli.Commands;
 using Atoll.Cli.Project;
+using Atoll.Routing;
 
 namespace Atoll.Integration.Tests;
 
@@ -76,4 +77,80 @@ public sealed class CliDiagnosticsTests : IDisposable
             content.ShouldContain($"### {descriptor.Code}\n", customMessage: $"{descriptor.Code} is not documented");
         }
     }
-}
+
+    [Fact]
+    public void ValidateConfigFileShouldReportUnknownKeysWrongTypesAndRelativeBase()
+    {
+        File.WriteAllText(Path.Combine(_tempDir, "atoll.json"), """
+            {
+              "$schema": "https://example.com/schema.json",
+              "base": "docs",
+              "outDirectory": "out",
+              "server": { "port": "4321" },
+              // comments are allowed
+            }
+            """);
+        var reporter = new BuildReporter();
+
+        ProjectChecks.ValidateConfigFile(_tempDir, reporter);
+
+        var messages = reporter.Diagnostics.Select(d => d.Message).ToList();
+        reporter.Diagnostics.ShouldAllBe(d => d.Code == "ATOLL1002");
+        messages.ShouldContain(m => m.Contains("Unknown key 'outDirectory'"));
+        messages.ShouldContain(m => m.Contains("'server.port' must be an integer"));
+        messages.ShouldContain(m => m.Contains("'base' must start with '/'"));
+        messages.Count.ShouldBe(3);
+        reporter.Diagnostics.First(d => d.Message.Contains("outDirectory")).Line.ShouldBe(4);
+    }
+
+    [Fact]
+    public void ValidateRoutesShouldReportDuplicatesAndDynamicPagesWithoutStaticPaths()
+    {
+        var reporter = new BuildReporter();
+        RouteEntry[] routes =
+        [
+            new("/about", typeof(StaticPage), ""),
+            new("/about/", typeof(OtherPage), ""),
+            new("/blog/[slug]", typeof(StaticPage), ""),
+        ];
+
+        var reports = ProjectChecks.ValidateRoutes(routes, reporter);
+
+        reports.Count.ShouldBe(3);
+        reporter.Diagnostics.Select(d => d.Code).ShouldBe(["ATOLL2001", "ATOLL2002"], ignoreOrder: true);
+    }
+
+    [Fact]
+    public void ValidateEntryShouldReportMissingRequiredFrontmatterKey()
+    {
+        var problems = ProjectChecks.ValidateEntry("---\ndescription: x\n---\n# Hi", typeof(PostSchema));
+
+        problems.ShouldHaveSingleItem().ShouldContain("frontmatter key 'title'");
+        ProjectChecks.ValidateEntry("---\ntitle: Hello\n---\n# Hi", typeof(PostSchema)).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task CheckWithJsonShouldReportMissingProject()
+    {
+        var json = new StringWriter();
+        var handler = new CheckCommandHandler { JsonOutput = json };
+
+        var exitCode = await handler.ExecuteAsync(_tempDir, json: true, TestContext.Current.CancellationToken);
+
+        exitCode.ShouldBe(ExitCodes.InvalidInput);
+        using var report = JsonDocument.Parse(json.ToString());
+        report.RootElement.GetProperty("command").GetString().ShouldBe("check");
+        report.RootElement.GetProperty("diagnostics")[0].GetProperty("code").GetString().ShouldBe("ATOLL1101");
+    }
+
+    public sealed class StaticPage;
+
+    public sealed class OtherPage;
+
+    public sealed class PostSchema
+    {
+        [System.ComponentModel.DataAnnotations.Required]
+        public string Title { get; set; } = "";
+
+        public string Description { get; set; } = "";
+    }}
